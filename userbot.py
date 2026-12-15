@@ -91,7 +91,7 @@ def unavailable_reason() -> str | None:
 def _fernet():
     key = os.getenv("SESSION_KEY")
     if not key:
-        path = Path(__file__).with_name(".session_key")
+        path = db.DATA_DIR / ".session_key"
         if path.exists():
             key = path.read_text().strip()
         else:

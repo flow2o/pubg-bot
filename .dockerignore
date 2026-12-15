@@ -1,0 +1,5 @@
+.git
+.env
+bot.db
+.session_key
+__pycache__

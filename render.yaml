@@ -1,0 +1,20 @@
+services:
+  - type: worker
+    name: pubg-bot
+    runtime: docker
+    plan: starter
+    disk:
+      name: botdata
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: TZ_NAME
+        value: Asia/Tashkent
+      - key: API_ID
+        sync: false
+      - key: API_HASH
+        sync: false
