@@ -154,6 +154,7 @@ def panel_view():
         ("Menyu tugmalari", "adm:buttons"),
         ("Majburiy obuna", "rq:menu"),
         ("OCR va xatolar", "adm:ocr"),
+        ("AI chat", "ai:menu"),
     ]
     return "<b>Admin panel</b>", build(items, width=2, back=None)
 

@@ -2,7 +2,6 @@
 import os
 import re
 from html import escape, unescape
-from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from aiogram import F
@@ -48,6 +47,9 @@ BTN_CANCEL = "Bekor qilish"
 BTN_SLOTS = "Slot nomlari"
 BTN_BACK = "Orqaga"
 BTN_FIX = "Postni tuzatish"
+BTN_AI = "🤖 AI chat"
+BTN_AI_STOP = "Chatni tugatish"
+BTN_AI_NEW = "Yangi suhbat"
 
 # Pastdagi vaqt tugmalari: +4 ... +11 (ID yuborilgan vaqtga qo'shiladigan daqiqa)
 SHIFT_MIN, SHIFT_MAX = 4, 11
@@ -74,7 +76,7 @@ SHIFT_TEXTS = [shift_text(n, a) for n in SHIFT_VALUES for a in (False, True)]
 MENU_TEXTS = [
     BTN_CHANNELS, BTN_GUIDE, BTN_CONTACT, BTN_CREATE,
     BTN_SETTINGS, BTN_ADMIN, BTN_REDO, BTN_CANCEL,
-    BTN_SLOTS, BTN_BACK, BTN_FIX,
+    BTN_SLOTS, BTN_BACK, BTN_FIX, BTN_AI, BTN_AI_STOP, BTN_AI_NEW,
 ] + SHIFT_TEXTS
 
 # Holat (FSM) ichida menyu tugmalari va buyruqlar qiymat sifatida qabul qilinmasin
@@ -165,6 +167,8 @@ def main_kb(uid: int):
         rows.append(pub)
     if db.get_flag("btn_contact"):
         rows.append([KeyboardButton(text=BTN_CONTACT)])
+    if ai_available():
+        rows.append([rbtn(BTN_AI, "primary")])
     if is_admin(uid):
         rows.append([KeyboardButton(text=BTN_ADMIN)])
     if is_host(uid):
@@ -172,6 +176,18 @@ def main_kb(uid: int):
     if not rows:
         return ReplyKeyboardRemove()
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+
+
+def ai_available() -> bool:
+    """AI chat tugmasi: admin kalit kiritgan va funksiyani yoqib qo'ygan bo'lsa."""
+    return bool(db.get_text("ai_key", "")) and db.get_flag("ai_enabled")
+
+
+def ai_kb() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[[rbtn(BTN_AI_NEW, "primary"), rbtn(BTN_AI_STOP, "danger")]],
+        resize_keyboard=True,
+    )
 
 
 def flow_kb(uid: int) -> ReplyKeyboardMarkup:
@@ -192,20 +208,14 @@ def slots_kb() -> ReplyKeyboardMarkup:
     )
 
 
-def post_kb(uid: int, lobby_id: str, html_text: str) -> InlineKeyboardMarkup:
+def post_kb(uid: int, lobby_id: str, html_text: str = "") -> InlineKeyboardMarkup:
+    """Post tagidagi 2 ta rangli tugma: Lobby ID nusxalash (yashil), Host bilan bog'lanish (ko'k)."""
     username = db.get_username(uid)
     contact_url = f"https://t.me/{username}" if username else f"tg://user?id={uid}"
-    share_url = "https://t.me/share/url?url=%20&text=" + quote(plain(html_text))
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="🟢 Lobby ID ni nusxalash",
-                    copy_text=CopyTextButton(text=lobby_id),
-                )
-            ],
-            [InlineKeyboardButton(text="🔵 Postni ulashish", url=share_url)],
-            [InlineKeyboardButton(text="📞 Host bilan bog'lanish", url=contact_url)],
+            [ibtn("Lobby ID ni nusxalash", "success", copy_text=CopyTextButton(text=lobby_id))],
+            [ibtn("📞 Host bilan bog'lanish", "primary", url=contact_url)],
         ]
     )
 
@@ -238,12 +248,23 @@ def validate_template(t: str):
     return None
 
 
+def _id_html(template: str, lobby_id: str) -> str:
+    """ID ni avtomatik mono (<code>) qiladi: bosganda nusxalanadi.
+
+    Agar qolipda {id} allaqachon <code> yoki <pre> ichida bo'lsa, qayta o'ramaydi.
+    """
+    safe = escape(lobby_id)
+    if re.search(r"<(code|pre)\b[^>]*>[^<]*\{id\}", template):
+        return safe
+    return f"<code>{safe}</code>"
+
+
 def render_post(s: dict, n: int, map_: str, lobby_id: str, start: str) -> str:
     try:
         return s["template"].format(
             n=n,
             map=escape(map_),
-            id=escape(lobby_id),
+            id=_id_html(s["template"], lobby_id),
             pw=escape(f"{s['prefix']}{n}"),
             time=start,
             contact=escape(s["contact"]),
