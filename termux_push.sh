@@ -1,8 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Ishlatish:  bash termux_push.sh /sdcard/Download/pubg-bot-v5.zip ~/pubg-bot
+# Ishlatish:  bash termux_push.sh /sdcard/Download/pubg-bot-v6.zip ~/pubg-bot
 # zip ichidagi yangi fayllarni GitHub repo papkasiga ko'chiradi, commit qiladi va push qiladi.
 set -e
-ZIP="${1:-/sdcard/Download/pubg-bot-v5.zip}"
+ZIP="${1:-/sdcard/Download/pubg-bot-v6.zip}"
 REPO="${2:-$HOME/pubg-bot}"
 
 [ -f "$ZIP" ] || { echo "Zip topilmadi: $ZIP"; exit 1; }
