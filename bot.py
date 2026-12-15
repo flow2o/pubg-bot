@@ -23,8 +23,10 @@ from aiogram.types import (
 )
 
 import admin
+import backup
 import db
 import fix
+import keepalive
 import ocr
 import settings
 import slots
@@ -476,9 +478,15 @@ async def main():
     dp.include_router(userbot.router)
     dp.include_router(admin.router)
     dp.include_router(sub.admin_router)
+    dp.include_router(backup.router)
+    web_runner = await keepalive.start()          # Render uxlamasligi uchun (faqat PORT bo'lsa)
+    backup_task = asyncio.create_task(backup.loop(bot))
     try:
         await dp.start_polling(bot)
     finally:
+        backup_task.cancel()
+        if web_runner:
+            await web_runner.cleanup()
         await userbot.shutdown()
 
 

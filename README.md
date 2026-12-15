@@ -99,3 +99,11 @@ Host Telegram ID sini @userinfobot orqali bilish mumkin. Host avval botga /start
 - `admin.py`: admin panel
 - `common.py`: umumiy sozlamalar, tugma matnlari, post qolipi
 - `db.py`: SQLite baza
+
+## Render bepul Web Service (diskssiz)
+1. Render > New > Web Service > GitHub repo > Runtime: Docker > Instance Type: Free.
+2. Environment: `BOT_TOKEN`, `ADMIN_IDS`, `TZ_NAME=Asia/Tashkent`, **`SESSION_KEY`** (bir marta yaratiladi:
+   `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`; bir xil qolsin, aks holda ulangan akkauntlar qayta ulanadi).
+3. Render uxlamasligi uchun https://uptimerobot.com da HTTP monitor yarating: manzil `https://<xizmat>.onrender.com/health`, har 5 daqiqada.
+4. Baza zaxirasi: bot `bot.db` ni adminlarga har 6 soatda (`BACKUP_HOURS`) fayl qilib yuboradi, `/backup` buyrug'i hozir yuboradi.
+   Baza o'chib ketsa (Render qayta ishga tushganda), oxirgi `bot-....db` faylni botga yuboring va "Ha, tiklash" ni bosing.
