@@ -2,16 +2,18 @@ import asyncio
 import logging
 import os
 import re
+import sys
 import time
+import traceback
 from datetime import datetime, timedelta
 from html import escape
 
-from aiogram import Bot, Dispatcher, F, Router
+from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import CommandStart, StateFilter
-from aiogram.types import ErrorEvent
+from aiogram.filters import Command, CommandStart, StateFilter
+from aiogram.types import Chat, ErrorEvent
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
@@ -23,6 +25,7 @@ from aiogram.types import (
 )
 
 import admin
+import ai
 import backup
 import db
 import fix
@@ -46,6 +49,7 @@ from common import (
     SHIFT_TEXTS,
     TZ,
     flow_kb,
+    ibtn,
     is_host,
     main_kb,
     parse_shift_text,
@@ -54,6 +58,57 @@ from common import (
 )
 
 router = Router()
+
+
+class FallbackMessage(Message):
+    """Tugma bosilganda Telegram xabarni bermasa ishlatiladigan o'rinbosar.
+
+    Tahrirlash o'rniga yangi xabar yuboradi, shunda tugmalar baribir ishlaydi.
+    """
+
+    async def edit_text(self, text, **kwargs):
+        kwargs.pop("inline_message_id", None)
+        return await self.answer(text, **kwargs)
+
+    async def edit_reply_markup(self, **kwargs):
+        return None
+
+    async def delete(self, **kwargs):
+        return None
+
+
+class StaleCallbackMiddleware(BaseMiddleware):
+    """cb.message bo'sh (None) yoki mavjud bo'lmasa, xato o'rniga o'rinbosar xabar beradi."""
+
+    async def __call__(self, handler, event, data):
+        msg = getattr(event, "message", None)
+        if msg is not None and type(msg).__name__ != "InaccessibleMessage":
+            return await handler(event, data)
+
+        bot = data["bot"]
+        user = event.from_user
+        # tashxis: adminga nima kelganini bildiramiz (10 daqiqada bir marta)
+        now = time.monotonic()
+        if now - _last_error_notice.get("stale", -1e9) > 600:
+            _last_error_notice["stale"] = now
+            info = (f"message={type(msg).__name__}, inline_id={getattr(event, 'inline_message_id', None)}, "
+                    f"data={event.data}")
+            for aid in ADMIN_IDS:
+                try:
+                    await bot.send_message(aid, "ℹ️ Tugmada xabar kelmadi:\n<code>" + escape(info[:300]) + "</code>")
+                except Exception:
+                    pass
+        if getattr(event, "inline_message_id", None):
+            await event.answer("Bu tugma bu yerda ishlamaydi.", show_alert=True)
+            return None
+        fake = FallbackMessage(
+            message_id=0,
+            date=datetime.now(TZ),
+            chat=Chat(id=user.id, type="private"),
+            from_user=user,
+        ).as_(bot)
+        event = event.model_copy(update={"message": fake}).as_(bot)
+        return await handler(event, data)
 
 
 class PostFlow(StatesGroup):
@@ -130,7 +185,7 @@ def confirm_kb(data: dict, editing: bool = False) -> InlineKeyboardMarkup:
         return InlineKeyboardMarkup(
             inline_keyboard=[[InlineKeyboardButton(text="⬅️ Orqaga", callback_data="pf:view")]]
         )
-    rows = [[InlineKeyboardButton(text="✅ To'g'ri", callback_data="pf:ok")]]
+    rows = [[ibtn("✅ To'g'ri", "success", callback_data="pf:ok")]]
     alts = [
         InlineKeyboardButton(text=c, callback_data=f"pf:alt:{i}")
         for i, c in enumerate(data["cands"])
@@ -140,8 +195,8 @@ def confirm_kb(data: dict, editing: bool = False) -> InlineKeyboardMarkup:
         rows.append(alts)
     rows.append(
         [
-            InlineKeyboardButton(text="✏️ Tahrirlash", callback_data="pf:edit"),
-            InlineKeyboardButton(text="⬅️ Orqaga", callback_data="pf:back"),
+            ibtn("✏️ Tahrirlash", "primary", callback_data="pf:edit"),
+            ibtn("⬅️ Orqaga", "danger", callback_data="pf:back"),
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -246,9 +301,9 @@ async def create_start(message: Message, state: FSMContext):
     await state.clear()
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🔴 3 ta karta", callback_data="cnt:3")],
-            [InlineKeyboardButton(text="🔵 4 ta karta", callback_data="cnt:4")],
-            [InlineKeyboardButton(text="🟢 5 ta karta (final)", callback_data="cnt:5")],
+            [ibtn("3 ta karta", "danger", callback_data="cnt:3")],
+            [ibtn("4 ta karta", "primary", callback_data="cnt:4")],
+            [ibtn("5 ta karta (final)", "success", callback_data="cnt:5")],
         ]
     )
     await message.answer("Nechta karta o'ynaladi?", reply_markup=kb)
@@ -427,6 +482,18 @@ async def confirm_stale(cb: CallbackQuery):
     await cb.answer("Bu tugma eskirgan.")
 
 
+@router.message(Command("version"))
+async def cmd_version(message: Message):
+    if message.from_user.id not in ADMIN_IDS and not is_host(message.from_user.id):
+        return
+    import aiogram
+    has_mw = "StaleCallbackMiddleware" in globals()
+    await message.answer(
+        f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
+        f"Build: v7 (stale-guard: {'bor' if has_mw else 'yo`q'})"
+    )
+
+
 # ---------- ishga tushirish ----------
 
 _last_error_notice: dict[str, float] = {}
@@ -438,6 +505,11 @@ async def on_error(event: ErrorEvent, bot: Bot) -> bool:
     logging.error("Kutilmagan xato", exc_info=exc)
     kind = type(exc).__name__
     text = f"{kind}: {exc}"
+    try:
+        fr = traceback.extract_tb(exc.__traceback__)[-1]
+        text += f" [{os.path.basename(fr.filename)}:{fr.lineno} {fr.name}]"
+    except Exception:
+        pass
     update_kind = event.update.event_type if event.update else "?"
     db.log_error(update_kind, text)
     now = time.monotonic()
@@ -467,11 +539,13 @@ async def main():
     dp = Dispatcher(storage=SqliteStorage())  # holat bazada: qayta ishga tushsa ham saqlanadi
     dp.errors.register(on_error)
     # Majburiy obuna: adminlardan tashqari hamma uchun, har qanday handler'dan oldin
+    dp.callback_query.outer_middleware(StaleCallbackMiddleware())
     dp.message.outer_middleware(sub.SubscriptionMiddleware())
     dp.callback_query.outer_middleware(sub.SubscriptionMiddleware())
     # Tartib muhim: avval obuna tekshiruvi, menyu va post oqimi, keyin sozlamalar va admin panel
     dp.include_router(sub.router)
     dp.include_router(router)
+    dp.include_router(ai.router)
     dp.include_router(slots.router)
     dp.include_router(fix.router)
     dp.include_router(settings.router)

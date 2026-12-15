@@ -25,6 +25,9 @@ Eski `bot.db` bo'lsa o'chirmang: yangi ustun va jadvallar o'zi qo'shiladi.
   Masalan +5 tanlangan va ID 20:00 da yuborilsa, Start time 20:05.
 - "Oldingisini qayta" tugmasi oldingi karta ID sini qayta kiritish uchun.
 
+**Post tugmalari:** post tagida faqat 2 ta rangli tugma: yashil «Lobby ID ni nusxalash» va ko'k «Host bilan bog'lanish».
+Lobby ID postda avtomatik mono (`<code>`) bo'ladi, ustiga bosilsa nusxalanadi.
+
 **Postni tuzatish:** menyudagi "Postni tuzatish" tugmasi oxirgi 5 ta postni ko'rsatadi. Tanlab, to'g'ri ID ni yozasiz:
 post botda tahrirlanadi, akkaunt orqali yuborilgan bo'lsa chatlardagi xabarlar ham tahrirlanadi (Start time o'zgarmaydi).
 "Chatlarga qayta yuborish" tugmasi postni chatlarga yangidan yuboradi.
@@ -86,7 +89,17 @@ Rangli tugmalar Bot API 9.4+ talab qiladi: `pip install -U aiogram` va yangi Tel
 Buyruqlar: `/addhost`, `/delhost`, `/addadmin`, `/deladmin`, `/hosts`, `/settext`.
 Host Telegram ID sini @userinfobot orqali bilish mumkin. Host avval botga /start bosishi kerak.
 
+## AI chat
+Admin panel > **AI chat** > «🔑 API kalit kiritish». Kalit boshlanishidan provayder o'zi aniqlanadi
+(OpenAI, Anthropic/Claude `sk-ant-`, Gemini `AIza`, Groq `gsk_`, OpenRouter `sk-or-`).
+Boshqa OpenAI-mos xizmat uchun «Base URL», kerak bo'lsa «Model» va «Ko'rsatma» (prompt) ni kiriting.
+Kalit kiritilgach, hamma foydalanuvchining menyusida **🤖 AI chat** tugmasi chiqadi (Yoqish/O'chirish tugmasi bor).
+Kalit shifrlangan holda bazada saqlanadi, kiritilgan xabar chatdan o'chiriladi.
+Oddiy foydalanuvchi uchun soatiga 40 ta xabar limiti bor (`ai.py` ichida `USER_LIMIT_PER_HOUR`).
+
 ## Fayllar
+
+- `ai.py`: AI chat va uning admin sozlamalari
 
 - `bot.py`: ishga tushirish, menyu, post yaratish oqimi, OCR tasdiqlash
 - `ocr.py`: skrinshotdan ID o'qish

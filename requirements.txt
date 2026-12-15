@@ -1,4 +1,5 @@
 aiogram>=3.13  # rangli tugmalar uchun yangisini o'rnating: pip install -U aiogram
+aiohttp>=3.9
 telethon>=1.36
 cryptography>=42.0
 pytesseract>=0.3.10
