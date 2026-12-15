@@ -50,3 +50,26 @@ Collecting pydantic-core==2.50.5 (from pydantic<2.15,>=2.8.0->aiogram)
   Installing build dependencies: still running...
   Installing build dependencies: still running...
   Installing build dependencies: still running...
+  Installing build dependencies: finished with status 'done'
+  Getting requirements to build wheel: started
+  Getting requirements to build wheel: finished with status 'done'
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'error'
+  error: subprocess-exited-with-error
+  
+  × Preparing metadata (pyproject.toml) did not run successfully.
+  │ exit code: 1
+  ╰─> [3 lines of output]
+      Error running maturin: Command '['maturin', 'pep517', 'write-dist-info', '--metadata-directory', '/data/data/com.termux/files/usr/tmp/pip-modern-metadata-ajggx8sq', '--interpreter', '/data/data/com.termux/files/usr/bin/python3.13']' died with <Signals.SIGSEGV: 11>.
+      Checking for Rust toolchain....
+      Running `maturin pep517 write-dist-info --metadata-directory /data/data/com.termux/files/usr/tmp/pip-modern-metadata-ajggx8sq --interpreter /data/data/com.termux/files/usr/bin/python3.13`
+      [end of output]
+  
+  note: This error originates from a subprocess, and is likely not a problem with pip.
+error: metadata-generation-failed
+
+× Encountered error while generating package metadata.
+╰─> pydantic-core
+
+note: This is an issue with the package mentioned above, not pip.
+hint: See above for details.

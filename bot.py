@@ -61,16 +61,33 @@ router = Router()
 
 
 class FallbackMessage(Message):
-    """Tugma bosilganda Telegram xabarni bermasa ishlatiladigan o'rinbosar.
+    """Tugma bosilganda Telegram `message` o'rniga faqat `inline_message_id` bersa ishlatiladi.
 
-    Tahrirlash o'rniga yangi xabar yuboradi, shunda tugmalar baribir ishlaydi.
+    Tahrirlash inline_message_id orqali, yangi xabar esa foydalanuvchi chatiga yuboriladi.
     """
+
+    def _inline_id(self):
+        return getattr(self, "inline_message_id", None)
 
     async def edit_text(self, text, **kwargs):
         kwargs.pop("inline_message_id", None)
+        iid = self._inline_id()
+        if iid:
+            try:
+                return await self.bot.edit_message_text(text=text, inline_message_id=iid, **kwargs)
+            except TelegramBadRequest as e:
+                if "not modified" in str(e).lower():
+                    return None
         return await self.answer(text, **kwargs)
 
-    async def edit_reply_markup(self, **kwargs):
+    async def edit_reply_markup(self, reply_markup=None, **kwargs):
+        iid = self._inline_id()
+        if iid:
+            try:
+                return await self.bot.edit_message_reply_markup(
+                    inline_message_id=iid, reply_markup=reply_markup)
+            except TelegramBadRequest:
+                return None
         return None
 
     async def delete(self, **kwargs):
@@ -98,14 +115,12 @@ class StaleCallbackMiddleware(BaseMiddleware):
                     await bot.send_message(aid, "ℹ️ Tugmada xabar kelmadi:\n<code>" + escape(info[:300]) + "</code>")
                 except Exception:
                     pass
-        if getattr(event, "inline_message_id", None):
-            await event.answer("Bu tugma bu yerda ishlamaydi.", show_alert=True)
-            return None
         fake = FallbackMessage(
             message_id=0,
             date=datetime.now(TZ),
             chat=Chat(id=user.id, type="private"),
             from_user=user,
+            inline_message_id=getattr(event, "inline_message_id", None),
         ).as_(bot)
         event = event.model_copy(update={"message": fake}).as_(bot)
         return await handler(event, data)
@@ -430,13 +445,14 @@ async def confirm_callback(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await cb.answer()
         return
     data = await state.get_data()
-    if not data.get("cands") or data.get("pend_msg") != cb.message.message_id:
+    real_id = cb.message.message_id or data.get("pend_msg")   # 0 = Telegram xabarni bermagan
+    if not data.get("cands") or data.get("pend_msg") != real_id:
         await cb.answer("Bu tugma eskirgan.", show_alert=False)
         return
 
     parts = cb.data.split(":")
     act = parts[1]
-    chat_id, msg_id = cb.message.chat.id, cb.message.message_id
+    chat_id, msg_id = cb.message.chat.id, real_id
 
     if act == "ok":
         lobby_id = data["cands"][data["sel"]]
@@ -490,7 +506,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: v7 (stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: v10 (stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
