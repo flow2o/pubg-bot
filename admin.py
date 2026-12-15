@@ -59,8 +59,13 @@ def label(r) -> str:
 
 def build(items, width: int = 1, back: str | None = "adm:menu"):
     b = InlineKeyboardBuilder()
-    for text, data in items:
-        b.button(text=text, callback_data=data)
+    for item in items:
+        text, data = item[0], item[1]
+        style = item[2] if len(item) > 2 else None   # primary / success / danger
+        if style:
+            b.button(text=text, callback_data=data, style=style)
+        else:
+            b.button(text=text, callback_data=data)
     if back:
         b.button(text="Orqaga", callback_data=back)
     b.adjust(width)
@@ -156,6 +161,7 @@ def panel_view():
         ("OCR va xatolar", "adm:ocr"),
         ("AI chat", "ai:menu"),
     ]
+    items = [(t, d, "primary") for t, d in items]
     return "<b>Admin panel</b>", build(items, width=2, back=None)
 
 
@@ -217,7 +223,7 @@ def stats_view():
         f"o'qilmagan {o.get('none', 0)})\n"
         f"Xatolar (24 soat): {errs}"
     )
-    return text, build([("Yangilash", "adm:stats"), ("OCR va xatolar", "adm:ocr")], width=2)
+    return text, build([("Yangilash", "adm:stats", "success"), ("OCR va xatolar", "adm:ocr", "primary")], width=2)
 
 
 def ocr_view():
@@ -240,7 +246,7 @@ def ocr_view():
         "Ularni OCR ni sozlash uchun ishlatish mumkin.\n\n"
         f"<b>So'nggi xatolar</b>\n{err_text}"
     )
-    return text, build([("Muammoli rasmlar", "adm:ocrimg"), ("Yangilash", "adm:ocr")], width=2)
+    return text, build([("Muammoli rasmlar", "adm:ocrimg", "danger"), ("Yangilash", "adm:ocr", "success")], width=2)
 
 
 def hosts_view():
@@ -248,8 +254,8 @@ def hosts_view():
     text = f"<b>Hostlar</b> ({len(rows)})\n\n" + (
         "Olib tashlash uchun ustiga bosing." if rows else "Hozircha host yo'q."
     )
-    items = [(f"{label(r)} ({r['id']})", f"adm:hdel:{r['id']}") for r in rows[:40]]
-    items.append(("Host qo'shish", "adm:hadd"))
+    items = [(f"{label(r)} ({r['id']})", f"adm:hdel:{r['id']}", "danger") for r in rows[:40]]
+    items.append(("Host qo'shish", "adm:hadd", "success"))
     return text, build(items, back="adm:menu")
 
 
@@ -265,8 +271,8 @@ def admins_view(actor: int):
     )
     items = []
     if is_super(actor):
-        items = [(f"{label(r)} ({r['id']})", f"adm:adel:{r['id']}") for r in rows[:40]]
-        items.append(("Admin qo'shish", "adm:aadd"))
+        items = [(f"{label(r)} ({r['id']})", f"adm:adel:{r['id']}", "danger") for r in rows[:40]]
+        items.append(("Admin qo'shish", "adm:aadd", "success"))
         text += "\nOlib tashlash uchun ustiga bosing."
     else:
         text += "\nAdmin qo'shish va olib tashlash faqat bosh admin uchun."
@@ -278,13 +284,13 @@ def channels_view():
     text = f"<b>Turnir kanallari</b> ({len(rows)})\n\n" + (
         "O'chirish uchun ustiga bosing." if rows else "Hozircha kanal yo'q."
     )
-    items = [(r["title"], f"adm:cdel:{r['id']}") for r in rows[:40]]
-    items.append(("Kanal qo'shish", "adm:cadd"))
+    items = [(r["title"], f"adm:cdel:{r['id']}", "danger") for r in rows[:40]]
+    items.append(("Kanal qo'shish", "adm:cadd", "success"))
     return text, build(items, back="adm:menu")
 
 
 def texts_view():
-    items = [(name, f"adm:txt:{key}") for key, name in TEXT_LABELS.items()]
+    items = [(name, f"adm:txt:{key}", "primary") for key, name in TEXT_LABELS.items()]
     return "<b>Matnlar</b>\n\nQaysi matnni o'zgartirasiz?", build(items, back="adm:menu")
 
 
@@ -292,9 +298,10 @@ def buttons_view():
     items = []
     for key, name in PUBLIC_BUTTONS:
         state = "yoqilgan" if db.get_flag(key) else "o'chirilgan"
-        items.append((f"{name}: {state}", f"adm:tog:{key}"))
+        items.append((f"{name}: {state}", f"adm:tog:{key}", "success" if db.get_flag(key) else "danger"))
     ub = "yoqilgan" if db.get_flag("feature_userbot") else "o'chirilgan"
-    items.append((f"Akkaunt ulash funksiyasi: {ub}", "adm:tog:feature_userbot"))
+    items.append((f"Akkaunt ulash funksiyasi: {ub}", "adm:tog:feature_userbot",
+                  "success" if db.get_flag("feature_userbot") else "danger"))
     text = (
         "<b>Menyu tugmalari</b>\n\nOddiy foydalanuvchilarga ko'rinadigan tugmalarni "
         "yoqish yoki o'chirish. Foydalanuvchida o'zgarish /start bosganda yangilanadi.\n\n"
@@ -304,7 +311,7 @@ def buttons_view():
 
 
 def confirm_view(text: str, yes: str, no: str):
-    return text, build([("Ha", yes), ("Yo'q", no)], width=2, back=None)
+    return text, build([("Ha", yes, "success"), ("Yo'q", no, "danger")], width=2, back=None)
 
 
 # ---------- kirish va buyruqlar ----------
@@ -496,7 +503,7 @@ async def adm_callback(cb: CallbackQuery, state: FSMContext, bot: Bot):
         view = (
             f"<b>{TEXT_LABELS[arg]}</b>\n\nHozirgi matn:\n{current}\n\n"
             "Yangi matnni yuboring (Telegram formatlash ishlaydi).",
-            build([("Standartga qaytarish", f"adm:txtreset:{arg}")], back="adm:texts"),
+            build([("Standartga qaytarish", f"adm:txtreset:{arg}", "danger")], back="adm:texts"),
         )
     elif act == "txtreset" and arg in TEXT_LABELS:
         db.delete_text(arg)
