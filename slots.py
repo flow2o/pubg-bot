@@ -60,7 +60,8 @@ async def slots_got_text(message: Message):
     names = parse_slots(message.text or message.caption or "")
     if not names:
         await message.answer(
-            "Slot nomlari topilmadi. Matnda \"3 - Jamoa nomi\" ko'rinishidagi qatorlar bo'lishi kerak."
+            "Slot nomlari topilmadi. Har bir jamoa qatori raqam bilan boshlanishi kerak, masalan: "
+            "\"3 Jamoa nomi\", \"[3] Jamoa\" yoki \"3 - Jamoa\"."
         )
         return
     # <pre> ichida: bir bosishda nusxalanadi, nusxada ortiqcha belgi bo'lmaydi

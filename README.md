@@ -23,6 +23,7 @@ Eski `bot.db` bo'lsa o'chirmang: yangi ustun va jadvallar o'zi qo'shiladi.
   OCR bir nechta variant topsa, qolganlari alohida tugma bo'lib chiqadi. Aniqroq natija uchun skrinshotni "fayl" sifatida yuborish ham mumkin.
 - Pastdagi **+4 ... +11** tugmalari: Start time = ID yuborilgan vaqt + tanlangan daqiqa (tanlangani ✅ bilan, saqlanib qoladi).
   Masalan +5 tanlangan va ID 20:00 da yuborilsa, Start time 20:05.
+- Post 1-kartadan avto boshlanadi. Boshqa kartadan boshlash uchun karta soni tanlangach chiqadigan tugmalardan yoki pastdagi **Kartani tanlash** tugmasidan foydalaning.
 - "Oldingisini qayta" tugmasi oldingi karta ID sini qayta kiritish uchun.
 
 **Post tugmalari:** post tagida faqat 2 ta rangli tugma: yashil «Lobby ID ni nusxalash» va ko'k «Host bilan bog'lanish».

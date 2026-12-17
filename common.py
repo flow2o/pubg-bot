@@ -43,6 +43,7 @@ BTN_CREATE = "Post yaratish"
 BTN_SETTINGS = "Sozlamalar"
 BTN_ADMIN = "Admin panel"
 BTN_REDO = "Oldingisini qayta"
+BTN_PICK = "Kartani tanlash"
 BTN_CANCEL = "Bekor qilish"
 BTN_SLOTS = "Slot nomlari"
 BTN_BACK = "Orqaga"
@@ -75,7 +76,7 @@ SHIFT_TEXTS = [shift_text(n, a) for n in SHIFT_VALUES for a in (False, True)]
 
 MENU_TEXTS = [
     BTN_CHANNELS, BTN_GUIDE, BTN_CONTACT, BTN_CREATE,
-    BTN_SETTINGS, BTN_ADMIN, BTN_REDO, BTN_CANCEL,
+    BTN_SETTINGS, BTN_ADMIN, BTN_REDO, BTN_PICK, BTN_CANCEL,
     BTN_SLOTS, BTN_BACK, BTN_FIX, BTN_AI, BTN_AI_STOP, BTN_AI_NEW,
 ] + SHIFT_TEXTS
 
@@ -193,7 +194,7 @@ def ai_kb() -> ReplyKeyboardMarkup:
 def flow_kb(uid: int) -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
-            [rbtn(BTN_REDO, "primary")],
+            [rbtn(BTN_PICK, "success"), rbtn(BTN_REDO, "primary")],
             [rbtn(BTN_CANCEL, "danger")],
             *shift_rows(uid),
         ],

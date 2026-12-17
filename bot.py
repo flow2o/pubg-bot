@@ -43,6 +43,7 @@ from common import (
     BTN_CONTACT,
     BTN_CREATE,
     BTN_GUIDE,
+    BTN_PICK,
     BTN_REDO,
     DEFAULT_TEXTS,
     NOT_SPECIAL,
@@ -324,6 +325,19 @@ async def create_start(message: Message, state: FSMContext):
     await message.answer("Nechta karta o'ynaladi?", reply_markup=kb)
 
 
+def pick_kb(count: int, maps: list[str], cur: int | None = None) -> InlineKeyboardMarkup:
+    """Kartani tanlash tugmalari: 1-karta ... N-karta (joriysi yashil)."""
+    rows = [
+        [ibtn(f"{i}-karta · {maps[i - 1]}", "success" if i == cur else "primary",
+              callback_data=f"pk:{i}")]
+        for i in range(1, count + 1)
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+PICK_TEXT = "Qaysi kartaga ID yuborasiz? Kartani tanlang:"
+
+
 @router.callback_query(F.data.startswith("cnt:"))
 async def choose_count(cb: CallbackQuery, state: FSMContext):
     if not is_host(cb.from_user.id):
@@ -339,6 +353,8 @@ async def choose_count(cb: CallbackQuery, state: FSMContext):
                             cands=None, sel=0, editing=False)
     await cb.message.edit_text(f"Karta soni: {count}")
     await cb.message.answer(ask_text(0, count, maps), reply_markup=flow_kb(cb.from_user.id))
+    # 1-kartadan avto boshlanadi, xohlasa boshqa kartani tanlaydi
+    await cb.message.answer("Boshqa kartadan boshlash uchun tanlang:", reply_markup=pick_kb(count, maps, 1))
     await cb.answer()
 
 
@@ -380,6 +396,36 @@ async def flow_cancel(message: Message, state: FSMContext, bot: Bot):
     await close_preview(bot, message.chat.id, state)
     await state.clear()
     await message.answer("Bekor qilindi.", reply_markup=main_kb(message.from_user.id))
+
+
+@router.message(StateFilter(*FLOW_STATES), F.text == BTN_PICK)
+async def flow_pick_open(message: Message, state: FSMContext):
+    data = await state.get_data()
+    await message.answer(PICK_TEXT, reply_markup=pick_kb(data["count"], data["maps"], data["idx"] + 1))
+
+
+@router.callback_query(StateFilter(*FLOW_STATES), F.data.startswith("pk:"))
+async def flow_pick(cb: CallbackQuery, state: FSMContext, bot: Bot):
+    if not is_host(cb.from_user.id):
+        await cb.answer()
+        return
+    data = await state.get_data()
+    n = cb.data.split(":")[1]
+    if not n.isdigit() or not 1 <= int(n) <= data["count"]:
+        await cb.answer()
+        return
+    idx = int(n) - 1
+    await close_preview(bot, cb.message.chat.id, state)
+    await state.set_state(PostFlow.waiting_id)
+    await state.update_data(idx=idx, ocr_ev=None)
+    await cb.message.edit_text(f"Tanlandi: {n}-karta ({data['maps'][idx]})")
+    await cb.message.answer(ask_text(idx, data["count"], data["maps"]))
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("pk:"))
+async def pick_stale(cb: CallbackQuery):
+    await cb.answer("Bu tugma eskirgan. Post yaratishni qayta boshlang.")
 
 
 @router.message(StateFilter(*FLOW_STATES), F.text == BTN_REDO)
@@ -506,7 +552,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: v10 (stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: v12 (stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
