@@ -149,9 +149,12 @@ def _error_detail(status: int, body: str, key: str) -> str:
     return f"HTTP {status}: {msg}"
 
 
-async def ask_ai(history: list[dict]) -> str:
+async def ask_ai(history: list[dict], system: str | None = None, max_tokens: int | None = None) -> str:
     """history: [{"role": "user"|"assistant", "content": "..."}], oxirgisi foydalanuvchiniki."""
     cfg = config()
+    if system:
+        cfg["system"] = system
+    out_tokens = max_tokens or MAX_OUT_TOKENS
     if not cfg["key"]:
         raise AIError("AI hozircha sozlanmagan.", "API kalitni o'qib bo'lmadi: qayta kiriting.")
     timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT)
@@ -166,7 +169,7 @@ async def ask_ai(history: list[dict]) -> str:
                 }
                 payload = {
                     "model": cfg["model"],
-                    "max_tokens": MAX_OUT_TOKENS,
+                    "max_tokens": out_tokens,
                     "system": cfg["system"],
                     "messages": history,
                 }
@@ -177,12 +180,12 @@ async def ask_ai(history: list[dict]) -> str:
                 payload = {
                     "model": cfg["model"],
                     "messages": [{"role": "system", "content": cfg["system"]}] + history,
-                    "max_tokens": MAX_OUT_TOKENS,
+                    "max_tokens": out_tokens,
                 }
                 status, body = await _post(session, url, headers, payload)
                 if status == 400 and "max_completion_tokens" in body:  # yangi OpenAI modellari
                     payload.pop("max_tokens")
-                    payload["max_completion_tokens"] = MAX_OUT_TOKENS
+                    payload["max_completion_tokens"] = out_tokens
                     status, body = await _post(session, url, headers, payload)
     except asyncio.TimeoutError:
         raise AIError("AI javob berishga ulgurmadi. Qayta urinib ko'ring.", "Timeout")
@@ -209,6 +212,22 @@ async def ask_ai(history: list[dict]) -> str:
     if not text:
         raise AIError("AI bo'sh javob qaytardi. Savolni boshqacha yozib ko'ring.", "Bo'sh javob")
     return text
+
+
+async def ask_vision(images: list[bytes], prompt: str, system: str, max_tokens: int = 3500) -> str:
+    """Rasm(lar) + so'rov. images: JPEG/PNG baytlar. Provayderga mos formatda yuboradi."""
+    import base64
+    cfg = config()
+    blocks: list[dict] = []
+    for raw in images:
+        mt = "image/png" if raw[:4] == b"\x89PNG" else "image/jpeg"
+        b64 = base64.b64encode(raw).decode()
+        if cfg["kind"] == "anthropic":
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": mt, "data": b64}})
+        else:
+            blocks.append({"type": "image_url", "image_url": {"url": f"data:{mt};base64,{b64}"}})
+    blocks.append({"type": "text", "text": prompt})
+    return await ask_ai([{"role": "user", "content": blocks}], system=system, max_tokens=max_tokens)
 
 
 # ---------- foydalanuvchi: suhbat ----------

@@ -12,17 +12,38 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.types import (BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, KeyboardButton,
+                           Message, ReplyKeyboardMarkup)
 
+import db
 import ptscalc
 import ptsdb
 import ptsrender
-from common import BTN_PTS, NOT_SPECIAL, HostOnly, ibtn, is_admin
+from common import (BTN_BACK, BTN_PTS, BTN_PTS_CALC, BTN_PTS_DESIGN, BTN_PTS_DL, BTN_PTS_TOP, NOT_SPECIAL,
+                    HostOnly, ibtn, is_admin, rbtn)
 from slotparse import clean_team_name, parse_team_list
 
 router = Router()
 router.message.filter(HostOnly())
 router.callback_query.filter(HostOnly())
+
+from datetime import date
+
+from common import TZ
+from datetime import datetime
+
+BETA_END = date(2026, 12, 27)
+PRO_NOTE = ("\n\n🎁 <b>PRO beta:</b> 20-dekabrdan 27-dekabrgacha PRO (rasmdan avtomatik o'qish) "
+            "hamma hostlar uchun <b>bepul</b>. 27-dekabrdan keyin faqat ruxsat berilganlar uchun.")
+
+
+def pro_beta() -> bool:
+    return datetime.now(TZ).date() <= BETA_END
+
+
+def pro_allowed(uid: int) -> bool:
+    return pro_beta() or is_admin(uid) or str(uid) in db.get_text("pro_users", "").split(",")
+
 
 MAX_SLOT = ptscalc.MAX_SLOT
 RECOMMENDED_START = 3
@@ -36,6 +57,7 @@ class PT(StatesGroup):
     team_edit = State()
     match = State()
     kill_other = State()
+    fragger = State()
 
 
 # ---------- yordamchilar ----------
@@ -129,7 +151,7 @@ HELP = {
         "<b>O'yin natijasi</b>\n"
         "• Bot Top 1, Top 2, ... deb tartib bilan so'raydi.\n"
         "• Jamoani tugmadan tanlang yoki slot raqami/nomini yozing.\n"
-        "• Keyin killar sonini tugmadan bosing (0-15), kattasi uchun «Boshqa son».\n"
+        "• Keyin killar sonini tugmadan bosing (0-30), kattasi uchun «Boshqa son».\n"
         "• <b>Oldingi</b>: oxirgi kiritilganni bekor qiladi.\n"
         "• <b>Tugatish</b>: qolgan jamoalarni 0 kill bilan oxirgi o'rinlarga qo'yadi.\n"
         "• Ochko: Top1=10, Top2=6, Top3=5, Top4=4, Top5=3, Top6=2, Top7-8=1, qolgani 0. 1 kill = 1 ochko." + LEGEND
@@ -182,11 +204,14 @@ def tour_view(t, note: str = ""):
     if note:
         text = note + "\n\n" + text
     tid = t["id"]
+    nxt = ptsdb.next_match_num(tid)
     return text, K(
-        [B("👥 Jamoalar", f"pt:teams:{tid}", "primary"), B("▶️ Yangi match", f"pt:match:{tid}", "success")],
-        [B("📊 Jadval", f"pt:table:{tid}", "primary"), B("🎁 Bonus/Jarima", f"pt:bonus:{tid}", "primary")],
-        [B("✏️ Matchlar", f"pt:mlist:{tid}"), B("🗑 O'chirish", f"pt:del:{tid}", "danger")],
-        [B("ℹ️ Yordam", "pt:help:tour"), B("⬅️ Orqaga", "pt:list")],
+        [B(f"▶️ Match {nxt}", f"pt:match:{tid}", "success")],
+        [B("🤖 PRO: rasmdan avtomatik o'qish", f"pr:start:{tid}", "primary")],
+        [B("👥 Jamoalar", f"pt:teams:{tid}", "primary"), B("📊 Jadval", f"pt:table:{tid}", "primary")],
+        [B("🎁 Bonus/Jarima", f"pt:bonus:{tid}", "primary"), B("✏️ Matchlar", f"pt:mlist:{tid}", "primary")],
+        [B(f"🎮 O'yinlar soni: {t['total']}", f"pt:total:{tid}"), B("🗑 O'chirish", f"pt:del:{tid}", "danger")],
+        [B("⬅️ Orqaga", "pt:list")],
     )
 
 
@@ -200,7 +225,7 @@ def teams_view(tid: int, note: str = ""):
         [B("➕ Bittalab qo'shish", f"pt:addone:{tid}", "success"),
          B("📋 Hammasini birdan", f"pt:addbulk:{tid}", "success")],
         [B("✏️ Tahrirlash", f"pt:tedit:{tid}", "primary")],
-        [B("ℹ️ Yordam", "pt:help:teams"), B("⬅️ Orqaga", f"pt:open:{tid}")],
+        [B("⬅️ Orqaga", f"pt:open:{tid}")],
     )
 
 
@@ -226,7 +251,30 @@ def start_view(tid: int, mode: str):
 
 # ---------- kirish ----------
 
+def pts_kb() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [rbtn(BTN_PTS_CALC, "success")],
+            [rbtn(BTN_PTS_DL, "primary"), rbtn(BTN_PTS_TOP, "primary")],
+            [rbtn(BTN_PTS_DESIGN, "primary")],
+            [KeyboardButton(text=BTN_BACK)],
+        ],
+        resize_keyboard=True,
+    )
+
+
+def beta_note() -> str:
+    return PRO_NOTE if pro_beta() else ""
+
+
 @router.message(F.text == BTN_PTS)
+async def open_menu(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer(
+        "<b>📊 Natija hisoblash</b>\nPastdagi tugmalardan birini tanlang." + beta_note(), reply_markup=pts_kb())
+
+
+@router.message(F.text == BTN_PTS_CALC)
 async def open_home(message: Message, state: FSMContext):
     await state.clear()
     text, kb = home_view()
@@ -279,7 +327,7 @@ def one_prompt(d: dict):
         text += f"\n(Hozir: {e(ex['name'])}. Yozsangiz almashtiriladi.)"
     return text, K(
         [B("⬅️ Oldingi slot", "pt:t1prev", "primary"), B("➡️ Keyingi slot", "pt:t1skip", "primary")],
-        [B("🏁 Tugatish", "pt:t1done", "danger")],
+        [B("🏁 Yakunlash", "pt:t1done", "success")],
     )
 
 
@@ -301,13 +349,18 @@ async def got_team_one(message: Message, state: FSMContext):
             ),
         )
         return
-    await message.answer(
-        f"{d['slot']}-slot: <b>{e(name)}</b>\nTo'g'rimi?",
-        reply_markup=K(
-            [B("✅ To'g'ri", "pt:t1ok", "success"), B("✏️ Tahrirlash", "pt:t1redo", "primary")],
-            [B("⬅️ Oldingi slot", "pt:t1prev", "primary"), B("🏁 Tugatish", "pt:t1done", "danger")],
-        ),
-    )
+    # tasdiqsiz: darrov saqlanadi, keyingi slot so'raladi
+    tid, slot = d["tid"], d["slot"]
+    ptsdb.set_team(tid, slot, name)
+    await state.update_data(slot=slot + 1, pend=None)
+    nd = await state.get_data()
+    if nd["slot"] > MAX_SLOT:
+        await state.clear()
+        text, kb = teams_view(tid, f"✅ {slot}-slot: <b>{e(name)}</b>\n🏁 {MAX_SLOT} ta slot to'ldi.")
+        await message.answer(text, reply_markup=kb)
+        return
+    text, kb = one_prompt(nd)
+    await message.answer(f"✅ {slot}-slot: <b>{e(name)}</b>\n\n{text}", reply_markup=kb)
 
 
 # ---------- jamoalarni birdan kiritish ----------
@@ -376,6 +429,14 @@ async def got_team_bulk(message: Message, state: FSMContext):
         return
     await state.update_data(pairs=[[s, n] for s, n in pairs], numbered=numbered, dupok=False)
     text, kb = bulk_view(await state.get_data())
+    if "Takror nomlar" not in text:  # takror yo'q: tasdiqsiz saqlaymiz
+        for s_, n_ in pairs:
+            ptsdb.set_team(d["tid"], int(s_), n_)
+        await state.clear()
+        lines = "\n".join(f"{s_} · {e(n_)}" for s_, n_ in sorted(pairs))
+        t2, kb2 = teams_view(d["tid"], f"✅ {len(pairs)} ta jamoa saqlandi:\n{lines}")
+        await message.answer(t2, reply_markup=kb2)
+        return
     await message.answer(text, reply_markup=kb)
 
 
@@ -432,8 +493,14 @@ def pick_view(d: dict, note: str = ""):
         nav.append(B("⬅️ Oldingi", "pt:mprev", "primary"))
     nav.append(B("🏁 Tugatish", "pt:mfin", "success"))
     kb.append(nav)
-    kb.append([B("ℹ️ Yordam", "pt:help:match"), B("❌ Bekor qilish", "pt:mcancel", "danger")])
+    kb.append([B("❌ Bekor qilish", "pt:mcancel", "danger")])
     return text, K(*kb)
+
+
+def kill_grid(prefix: str):
+    """0 dan 30 gacha son tugmalari (6 tadan qator)."""
+    nums = [B(str(n), f"{prefix}{n}") for n in range(0, 31)]
+    return [nums[i:i + 6] for i in range(0, 31, 6)]
 
 
 def kill_view(d: dict, team):
@@ -442,27 +509,92 @@ def kill_view(d: dict, team):
         f"<b>Match {d['mnum']} · Top {place}</b>\n"
         f"{e(label(team, 40))}\n\nNechta kill qildi?"
     )
-    nums = [B(str(n), f"pt:mk:{n}") for n in range(0, 16)]
-    return text, K(
-        nums[0:5], nums[5:10], nums[10:15],
-        [nums[15], B("🔢 Boshqa son", "pt:mko", "primary")],
-        [B("✏️ Jamoani o'zgartirish", "pt:mback", "primary")],
-    )
+    return text, K(*kill_grid("pt:mk:"), [B("🔢 Boshqa son", "pt:mko", "primary")],
+                   [B("✏️ Jamoani o'zgartirish", "pt:mback", "primary")])
 
 
-async def finish_match(ev, state: FSMContext, d: dict):
-    tid = d["tid"]
-    entries = [(tid_, i + 1, int(d["kills"].get(str(tid_), 0))) for i, tid_ in enumerate(d["order"])]
-    ptsdb.save_match(tid, d["mnum"], entries, d.get("replace"))
-    await state.clear()
+def rows_from(d: dict) -> list:
+    """Qo'lda kiritilgan order/kills dan [[team_id, kills], ...] (qolgan jamoalar 0 kill bilan oxirga)."""
+    order = list(d["order"])
+    kills = dict(d["kills"])
+    for t in ptsdb.teams(d["tid"]):
+        if t["id"] not in order:
+            order.append(t["id"])
+            kills[str(t["id"])] = 0
+    return [[tid_, int(kills.get(str(tid_), 0))] for tid_ in order]
+
+
+def confirm_view(d: dict, note: str = ""):
+    teams = {t["id"]: t for t in ptsdb.teams(d["tid"])}
+    rows = d["rows"]
+    lines, bad = [], False
+    for i, (team_id, k) in enumerate(rows, 1):
+        t = teams.get(team_id) if team_id is not None else None
+        if t is None:
+            bad = True
+            lines.append(f"Top{i} — ❓ aniqlanmadi — {k} kill")
+        else:
+            lines.append(f"Top{i} — {t['slot']}-slot ({e(t['name'])}) — {k} kill")
+    text = f"<b>Match {d['mnum']} natijasi</b>\n\n" + "\n".join(lines)
+    if d.get("warn"):
+        text += "\n\n⚠️ " + "\n⚠️ ".join(e(w) for w in d["warn"])
+    if bad:
+        text += "\n\n❗ Aniqlanmagan qatorlarni «Tahrirlash» orqali to'ldiring."
+    else:
+        text += "\n\nTo'g'rimi? Tasdiqlasangiz natija hisoblanib, rasm yuboriladi."
+    if note:
+        text = note + "\n\n" + text
+    kb = []
+    if not bad:
+        kb.append([B("✅ Tasdiqlash va yuborish", "pt:mdone", "success")])
+    kb.append([B("✏️ Tahrirlash", "pt:medit", "primary"), B("❌ Bekor qilish", "pt:mcancel", "danger")])
+    return text, K(*kb)
+
+
+def design_of(uid: int) -> int:
+    try:
+        return int(db.get_text(f"pts_design_{uid}", "1"))
+    except ValueError:
+        return 1
+
+
+def table_rows(tid: int, upto: int | None = None, only: int | None = None):
     teams = as_dicts(ptsdb.teams(tid))
-    rows = ptscalc.match_rows(teams, [{"team_id": t, "place": p, "kills": k} for t, p, k in entries])
-    lines = "\n".join(f"{r['place']:>2}. {r['name'][:18]:<18} {r['kills']:>2}k  {r['pts']:>2} pts" for r in rows)
-    text = f"✅ <b>Match {d['mnum']} saqlandi</b>\n\n<pre>{escape(lines)}</pre>"
-    await out(ev, text, K(
-        [B("📊 Umumiy jadval", f"pt:table:{tid}", "success"), B("▶️ Keyingi match", f"pt:match:{tid}", "primary")],
-        [B("⬅️ Turnir menyusi", f"pt:open:{tid}")],
-    ))
+    res = as_dicts(ptsdb.all_results(tid))
+    if only is not None:
+        return ptscalc.standings(teams, [r for r in res if r["num"] == only], [])
+    if upto is not None:
+        res = [r for r in res if r["num"] <= upto]
+    return ptscalc.standings(teams, res, as_dicts(ptsdb.adjusts(tid)))
+
+
+async def send_table(target, uid: int, t, upto: int | None = None, only: int | None = None, kb=None,
+                     caption_extra: str = "") -> bool:
+    """Jadval rasmini (yoki matnini) yuboradi. only=k: faqat shu o'yin; upto=k: 1..k umumiy."""
+    rows = table_rows(t["id"], upto, only)
+    if not rows:
+        return False
+    if only is not None:
+        label_ = f"MATCH {only}"
+        shown = only
+    else:
+        shown = upto or len(ptsdb.matches(t["id"]))
+        label_ = "OVERALL STANDINGS" if shown <= 1 else f"OVERALL · MATCH 1-{shown}"
+    cap = f"{e(t['title'])} · {shown}/{t['total']}" if shown <= t["total"] else f"{e(t['title'])} · {shown}"
+    if caption_extra:
+        cap += "\n" + caption_extra
+    png = await asyncio.to_thread(ptsrender.render_image, t["title"], t["host"], rows, label_, design_of(uid))
+    if png:
+        await target.answer_photo(BufferedInputFile(png, filename="standings.png"), caption=cap, reply_markup=kb)
+    else:
+        txt = ptscalc.text_table(t["title"], t["host"], rows)
+        await target.answer(f"<b>{cap}</b>\n<pre>{escape(txt)}</pre>", reply_markup=kb)
+    return True
+
+
+async def to_confirm(ev, state: FSMContext, d: dict):
+    await state.update_data(rows=rows_from(d), warn=None)
+    await out(ev, *confirm_view(await state.get_data()))
 
 
 async def record_kill(ev, state: FSMContext, n: int):
@@ -477,7 +609,7 @@ async def record_kill(ev, state: FSMContext, n: int):
     d = await state.get_data()
     remaining = [t for t in ptsdb.teams(d["tid"]) if t["id"] not in d["order"]]
     if not remaining:
-        await finish_match(ev, state, d)
+        await to_confirm(ev, state, d)
         return
     text, kb = pick_view(d)
     await out(ev, text, kb)
@@ -529,7 +661,7 @@ def bonus_teams_view(tid: int):
             b = ptsdb.team_bonus(t["id"])
             row.append(B(label(t, 20) + (f" ({b:+d})" if b else ""), f"pt:bt:{t['id']}", "primary"))
         kb.append(row)
-    kb.append([B("📜 Jurnal", f"pt:bl:{tid}"), B("ℹ️ Yordam", "pt:help:bonus")])
+    kb.append([B("📜 Jurnal", f"pt:bl:{tid}")])
     kb.append([B("⬅️ Orqaga", f"pt:open:{tid}")])
     return "<b>🎁 Bonus / Jarima</b>\nQaysi jamoa uchun?", K(*kb)
 
@@ -674,28 +806,18 @@ async def dispatch(cb: CallbackQuery, state: FSMContext, uid: int, act: str, a: 
 
     # ----- o'yinlar -----
     if act in ("match", "mt", "mk", "mko", "mback", "mprev", "mfin", "mfinok", "mcancel",
-               "mlist", "mo", "mre", "mdel", "mdelok"):
+               "mlist", "mo", "mre", "mdel", "mdelok", "mconf", "medit", "me", "mx", "my", "mdone"):
         return await match_actions(cb, state, uid, act, a)
+    if act in ("dl", "dlm", "dlg", "top", "tf", "tfm", "dz", "dzs", "total", "tot", "tp"):
+        return await extra_actions(cb, state, uid, act, a)
 
     # ----- jadval -----
     if act == "table":
         t = own(uid, int(a[0]))
         if not t:
             return STALE
-        rows = build_rows(t["id"])
-        if not rows:
+        if not await send_table(cb.message, uid, t, kb=table_kb(t["id"])):
             return "Avval jamoalarni kiriting."
-        m = len(ptsdb.matches(t["id"]))
-        png = await asyncio.to_thread(ptsrender.render_image, t["title"], t["host"], rows)
-        if png:
-            await cb.message.answer_photo(
-                BufferedInputFile(png, filename="standings.png"),
-                caption=f"{e(t['title'])} · {m} ta o'yindan keyin",
-                reply_markup=table_kb(t["id"]),
-            )
-        else:
-            txt = ptscalc.text_table(t["title"], t["host"], rows)
-            await cb.message.answer(f"<b>{e(t['title'])}</b>\n<pre>{escape(txt)}</pre>", reply_markup=table_kb(t["id"]))
         return
     if act == "text":
         t = own(uid, int(a[0]))
@@ -960,6 +1082,9 @@ async def match_actions(cb, state, uid, act, a):
             await show(cb, *tour_view(t, f"🗑 Match {m['num']} o'chirildi."))
         return
 
+    if act in ("mconf", "medit", "me", "mx", "my", "mdone"):
+        return await confirm_actions(cb, state, uid, act, a)
+
     # quyidagilar kiritish jarayonida
     d = await need(state, "tid", "order", "kills", "mnum")
     if not d or not own(uid, d["tid"]):
@@ -1006,22 +1131,276 @@ async def match_actions(cb, state, uid, act, a):
         await show(cb, *pick_view(await state.get_data(), "↩️ Oxirgi kiritilgan bekor qilindi."))
         return
     if act == "mfin":
-        remaining = [t for t in ptsdb.teams(d["tid"]) if t["id"] not in d["order"]]
-        if not remaining:
-            await finish_match(cb, state, d)
-            return
-        await show(cb, f"Qolgan <b>{len(remaining)}</b> ta jamoa 0 kill bilan oxirgi o'rinlarga "
-                       "(slot tartibida) qo'yiladi. Davom etasizmi?",
-                   K([B("✅ Ha, tugatish", "pt:mfinok", "success"), B("⬅️ Orqaga", "pt:mback", "primary")]))
-        return
-    if act == "mfinok":
-        remaining = [t for t in ptsdb.teams(d["tid"]) if t["id"] not in d["order"]]
-        kills = dict(d["kills"])
-        order = list(d["order"])
-        for t in remaining:
-            order.append(t["id"])
-            kills[str(t["id"])] = 0
-        await state.update_data(order=order, kills=kills, cur=None)
-        await finish_match(cb, state, await state.get_data())
+        await to_confirm(cb, state, d)
         return
     return STALE
+
+
+# ---------- natijani tasdiqlash va tahrirlash (qo'lda ham, PRO ham) ----------
+
+async def confirm_actions(cb, state, uid, act, a):
+    d = await need(state, "tid", "rows", "mnum")
+    t = own(uid, d["tid"]) if d else None
+    if not t:
+        return STALE
+    rows = [list(r) for r in d["rows"]]
+    if act == "mconf":
+        await show(cb, *confirm_view(d))
+        return
+    if act == "medit":
+        btns = [B(f"Top{i}", f"pt:me:{i - 1}", "primary" if r[0] is not None else "danger")
+                for i, r in enumerate(rows, 1)]
+        kb = [btns[i:i + 5] for i in range(0, len(btns), 5)] + [[B("⬅️ Orqaga", "pt:mconf")]]
+        await show(cb, "<b>✏️ Qaysi o'rinni tuzatamiz?</b>\n🔴 qizil = aniqlanmagan", K(*kb))
+        return
+    if act == "me":
+        i = int(a[0])
+        teams = ptsdb.teams(t["id"])
+        cur = rows[i][0]
+        kb = []
+        for k in range(0, len(teams), 2):
+            kb.append([B(("✅ " if x["id"] == cur else "") + label(x, 22), f"pt:mx:{i}:{x['id']}", "primary")
+                       for x in teams[k:k + 2]])
+        kb.append([B("⬅️ Orqaga", "pt:medit")])
+        await show(cb, f"<b>Top{i + 1}</b> qaysi jamoa?", K(*kb))
+        return
+    if act == "mx":
+        i, team_id = int(a[0]), int(a[1])
+        team = ptsdb.get_team(team_id)
+        if not team or team["tid"] != t["id"]:
+            return STALE
+        old = rows[i][0]
+        for r in rows:  # bu jamoa boshqa o'rinda bo'lsa, o'rinlarni almashtiramiz
+            if r[0] == team_id and r is not rows[i]:
+                r[0] = old
+        rows[i][0] = team_id
+        await state.update_data(rows=rows)
+        await show(cb, f"<b>Top{i + 1}</b> · {e(label(team, 40))}\n\nNechta kill qildi? (hozir: {rows[i][1]})",
+                   K(*kill_grid(f"pt:my:{i}:"), [B("⬅️ Kill o'zgarmasin", "pt:mconf", "primary")]))
+        return
+    if act == "my":
+        i, n = int(a[0]), int(a[1])
+        rows[i][1] = n
+        await state.update_data(rows=rows)
+        await show(cb, *confirm_view(await state.get_data(), "✏️ O'zgartirildi."))
+        return
+    if act == "mdone":
+        ids = [r[0] for r in rows]
+        if None in ids or len(set(ids)) != len(ids):
+            return "Aniqlanmagan yoki takror jamoa bor. Tahrirlang."
+        entries = [(r[0], i + 1, int(r[1])) for i, r in enumerate(rows)]
+        ptsdb.save_match(t["id"], d["mnum"], entries, d.get("replace"))
+        if d.get("players"):
+            by = {x["id"]: x["slot"] for x in ptsdb.teams(t["id"])}
+            ptsdb.set_players(t["id"], d["mnum"], [
+                (by.get(p[0], 0), p[1], int(p[2])) for p in d["players"] if p[2] is not None])
+        await state.clear()
+        t = ptsdb.get_tournament(t["id"])
+        await show(cb, f"✅ <b>Match {d['mnum']} saqlandi.</b> Rasm yuborilmoqda…")
+        await send_table(cb.message, uid, t, upto=d["mnum"], kb=None)
+        await cb.message.answer(
+            f"Match {d['mnum']} natijasi hisobga qo'shildi.",
+            reply_markup=K(
+                [B(f"▶️ Match {ptsdb.next_match_num(t['id'])}", f"pt:match:{t['id']}", "success")],
+                [B("📥 Yuklab olish", f"pt:dl:{t['id']}", "primary"), B("⬅️ Turnir menyusi", f"pt:open:{t['id']}")],
+            ))
+        return
+    return STALE
+
+
+# ---------- yuklab olish, Top Fraggers, dizaynlar, o'yinlar soni ----------
+
+def tour_picker(uid: int, nxt: str, title: str):
+    rows = ptsdb.list_tournaments(uid)
+    if not rows:
+        return None, "Hali turnir yo'q. Avval «PTS CALCULATOR / REZ HISOBLASH» orqali turnir oching."
+    if len(rows) == 1:
+        return rows[0]["id"], None
+    kb = [[B(f"{r['title']} · {r['matches']} match"[:40], f"pt:{nxt}:{r['id']}", "primary")] for r in rows]
+    return None, (f"<b>{title}</b>\nQaysi turnir?", K(*kb))
+
+
+def dl_view(t):
+    tid = t["id"]
+    ms = {m["num"]: m for m in ptsdb.matches(tid)}
+    n = max(6, max(ms, default=0))
+    btns = [B(f"Match {i}", f"pt:dlm:{tid}:{i}" if i in ms else "pt:dlm:0:0", "primary" if i in ms else None)
+            for i in range(1, n + 1)]
+    kb = [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    return (f"<b>📥 {e(t['title'])}</b>\nSizga nechinchi carta rezi kerak?",
+            K(*kb, [B("⬅️ Turnir menyusi", f"pt:open:{tid}")]))
+
+
+async def extra_actions(cb, state, uid, act, a):
+    if act == "dl":
+        t = own(uid, int(a[0]))
+        if not t:
+            return STALE
+        await show(cb, *dl_view(t))
+        return
+    if act == "dlm":
+        tid, num = int(a[0]), int(a[1])
+        t = own(uid, tid) if tid else None
+        if not t:
+            return "Bu match hali kiritilmagan."
+        kb = [[B(f"📥 Faqat {num}-cartani yuklash", f"pt:dlg:{tid}:{num}:o", "primary")]]
+        if num > 1:
+            kb.append([B(f"📥 Umumiy qilib (1–{num} carta)", f"pt:dlg:{tid}:{num}:c", "success")])
+        kb.append([B("⬅️ Orqaga", f"pt:dl:{tid}")])
+        await show(cb, f"<b>Match {num}</b>. Qaysi ko'rinishda?", K(*kb))
+        return
+    if act == "dlg":
+        t = own(uid, int(a[0]))
+        num, mode = int(a[1]), a[2]
+        if not t:
+            return STALE
+        m = next((x for x in ptsdb.matches(t["id"]) if x["num"] == num), None)
+        if not m:
+            return "Bu match topilmadi."
+        kb = K(
+            [B("✏️ Tahrirlash", f"pt:mo:{m['id']}", "primary"), B("🎁 Bonus/Jarima", f"pt:bonus:{t['id']}", "primary")],
+            [B("🗑 O'chirish", f"pt:mdel:{m['id']}", "danger"), B("⬅️ Orqaga", f"pt:dl:{t['id']}")],
+        )
+        if mode == "o":
+            await send_table(cb.message, uid, t, only=num, kb=kb)
+        else:
+            await send_table(cb.message, uid, t, upto=num, kb=kb)
+        return
+    if act == "total":
+        t = own(uid, int(a[0]))
+        if not t:
+            return STALE
+        btns = [B(str(n), f"pt:tot:{t['id']}:{n}", "success" if n == t["total"] else "primary") for n in range(1, 9)]
+        await show(cb, "<b>🎮 Turnirda nechta o'yin (carta) bo'ladi?</b>\nRasm tagida «1/4» ko'rinishida yoziladi.",
+                   K(btns[:4], btns[4:], [B("⬅️ Orqaga", f"pt:open:{t['id']}")]))
+        return
+    if act == "tot":
+        t = own(uid, int(a[0]))
+        if not t:
+            return STALE
+        ptsdb.set_total(t["id"], int(a[1]))
+        await show(cb, *tour_view(ptsdb.get_tournament(t["id"]), f"✅ O'yinlar soni: {a[1]}"))
+        return
+    if act == "top":
+        t = own(uid, int(a[0]))
+        if not t:
+            return STALE
+        await state.clear()
+        await show(cb, *top_view(t))
+        return
+    if act == "tf":
+        t = own(uid, int(a[0]))
+        if not t:
+            return STALE
+        n = int(a[1])
+        players = [(r["name"], r["kills"]) for r in ptsdb.top_fraggers(t["id"], n)]
+        if not players:
+            return "Hali o'yinchi killari yo'q."
+        png = await asyncio.to_thread(ptsrender.render_fraggers, t["title"], t["host"], players, design_of(uid))
+        if png:
+            await cb.message.answer_photo(BufferedInputFile(png, filename="fraggers.png"),
+                                          caption=f"{e(t['title'])} · Top {len(players)} fraggers")
+        else:
+            await cb.message.answer("\n".join(f"{i}. {e(nm)} — {k}" for i, (nm, k) in enumerate(players, 1)))
+        return
+    if act == "tfm":
+        t = own(uid, int(a[0]))
+        if not t:
+            return STALE
+        await state.set_state(PT.fragger)
+        await state.update_data(tid=t["id"])
+        await show(cb, "✏️ <b>Eng ko'p kill qilgan o'yinchilarni yozing</b>, har qatorda bittadan:\n"
+                       "<code>ZXC NOXY 9\nshoxkalashnik 7</code>\n(Eski qo'lda kiritilganlar almashtiriladi.)",
+                   K([B("⬅️ Orqaga", f"pt:top:{t['id']}")]))
+        return
+    if act == "dz":
+        cur = design_of(uid)
+        kb = [[B(("✅ " if n == cur else "") + f"{n}. {th['name']}", f"pt:dzs:{n}", "success" if n == cur else "primary")]
+              for n, th in ptsrender.THEMES.items()]
+        await show(cb, "<b>🎨 Dizayn tanlang</b>\nTanlanganda namuna rasm yuboriladi. Rezlar shu dizaynda chiqadi.", K(*kb))
+        return
+    if act == "dzs":
+        n = int(a[0])
+        if n not in ptsrender.THEMES:
+            return STALE
+        db.set_text(f"pts_design_{uid}", str(n))
+        demo = [dict(pos=i, id=i, slot=i, name=nm, mp=3, cd=c, pp=pp, kp=kp, bonus=0, tt=pp + kp, last=1)
+                for i, (nm, c, pp, kp) in enumerate(
+                    [("TEAM ALPHA", 2, 21, 14), ("TEAM BRAVO", 1, 16, 12), ("TEAM CHARLIE", 0, 12, 9),
+                     ("TEAM DELTA", 0, 8, 7), ("TEAM ECHO", 0, 6, 5)], 1)]
+        png = await asyncio.to_thread(ptsrender.render_image, "NAMUNA TURNIR", "HOST", demo, "OVERALL STANDINGS", n)
+        if png:
+            await cb.message.answer_photo(BufferedInputFile(png, filename="demo.png"),
+                                          caption=f"✅ Tanlandi: {ptsrender.THEMES[n]['name']}")
+        await show(cb, *design_menu(uid))
+        return
+    return STALE
+
+
+def design_menu(uid: int):
+    cur = design_of(uid)
+    kb = [[B(("✅ " if n == cur else "") + f"{n}. {th['name']}", f"pt:dzs:{n}", "success" if n == cur else "primary")]
+          for n, th in ptsrender.THEMES.items()]
+    return "<b>🎨 Dizayn tanlang</b>\nTanlanganda namuna rasm yuboriladi. Rezlar shu dizaynda chiqadi.", K(*kb)
+
+
+def top_view(t):
+    rows = ptsdb.top_fraggers(t["id"], 10)
+    lines = "\n".join(f"{i}. {e(r['name'])} — {r['kills']}" for i, r in enumerate(rows, 1)) \
+        or "Hali ma'lumot yo'q. PRO rejimida rasmlardan avtomatik yig'iladi yoki qo'lda kiriting."
+    tid = t["id"]
+    return (f"<b>🏆 Top Fraggers · {e(t['title'])}</b>\n\n{lines}",
+            K([B("🖼 Top 3", f"pt:tf:{tid}:3", "success"), B("🖼 Top 4", f"pt:tf:{tid}:4", "success"),
+               B("🖼 Top 5", f"pt:tf:{tid}:5", "success")],
+              [B("✏️ Qo'lda kiritish", f"pt:tfm:{tid}", "primary")]))
+
+
+@router.message(StateFilter(PT.fragger), NOT_SPECIAL)
+async def got_fraggers(message: Message, state: FSMContext):
+    d = await state.get_data()
+    t = own(message.from_user.id, d.get("tid", 0))
+    if not t:
+        await state.clear()
+        return
+    found = []
+    for line in (message.text or "").splitlines():
+        line = line.strip()
+        parts = line.rsplit(None, 1)
+        if len(parts) == 2 and parts[1].isdigit():
+            found.append((clean_team_name(parts[0], 30) or parts[0][:30], int(parts[1])))
+    if not found:
+        await message.answer("Format: <code>ism kill</code>, har qatorda bittadan. Masalan: <code>ZXC NOXY 9</code>")
+        return
+    ptsdb.clear_manual_fraggers(t["id"])
+    for nm, k in found:
+        ptsdb.add_fragger(t["id"], nm, k)
+    await state.clear()
+    await message.answer(*top_view(t)[:1], reply_markup=top_view(t)[1])
+
+
+@router.message(F.text == BTN_PTS_DL)
+async def menu_dl(message: Message, state: FSMContext):
+    await state.clear()
+    tid, alt = tour_picker(message.from_user.id, "dl", "📥 Rezni yuklab olish")
+    if tid is None:
+        await (message.answer(alt) if isinstance(alt, str) else message.answer(*alt[:1], reply_markup=alt[1]))
+        return
+    await message.answer(*dl_view(ptsdb.get_tournament(tid))[:1], reply_markup=dl_view(ptsdb.get_tournament(tid))[1])
+
+
+@router.message(F.text == BTN_PTS_TOP)
+async def menu_top(message: Message, state: FSMContext):
+    await state.clear()
+    tid, alt = tour_picker(message.from_user.id, "top", "🏆 Top Fraggers")
+    if tid is None:
+        await (message.answer(alt) if isinstance(alt, str) else message.answer(*alt[:1], reply_markup=alt[1]))
+        return
+    t = ptsdb.get_tournament(tid)
+    await message.answer(*top_view(t)[:1], reply_markup=top_view(t)[1])
+
+
+@router.message(F.text == BTN_PTS_DESIGN)
+async def menu_design(message: Message, state: FSMContext):
+    await state.clear()
+    text, kb = design_menu(message.from_user.id)
+    await message.answer(text, reply_markup=kb)

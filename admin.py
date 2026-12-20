@@ -162,6 +162,10 @@ def panel_view():
         ("AI chat", "ai:menu"),
     ]
     items = [(t, d, "primary") for t, d in items]
+    if db.get_text("paused", "0") == "1":
+        items.append(("▶️ Botni yoqish", "adm:pause", "success"))
+    else:
+        items.append(("⏸ Botni vaqtincha to'xtatish", "adm:pause", "danger"))
     return "<b>Admin panel</b>", build(items, width=2, back=None)
 
 
@@ -339,7 +343,7 @@ async def _cmd_role(message: Message, command: CommandObject, bot: Bot, fn, noti
 
 @router.message(Command("addhost"))
 async def cmd_addhost(message: Message, command: CommandObject, bot: Bot):
-    await _cmd_role(message, command, bot, set_host_role, "Siz host qilib qo'shildingiz.")
+    await _cmd_role(message, command, bot, set_host_role, "Siz host qilib qo'shildingiz.\n\n⚙️ Boshlashdan oldin <b>Sozlamalar</b> bo'limidan kerakli sozlamalarni o'zgartiring: zaddeshka vaqti, parol, host lichkasi (kik), ogohlantirish va kartalar.")
 
 
 @router.message(Command("delhost"))
@@ -394,7 +398,12 @@ async def adm_callback(cb: CallbackQuery, state: FSMContext, bot: Bot):
     toast = None
     await state.clear()
 
-    if act == "stats":
+    if act == "pause":
+        on = db.get_text("paused", "0") != "1"
+        db.set_text("paused", "1" if on else "0")
+        toast = "Bot to'xtatildi: hostlarga ta'mirda deb ko'rsatiladi" if on else "Bot yoqildi"
+        view = panel_view()
+    elif act == "stats":
         view = stats_view()
     elif act == "ocr":
         view = ocr_view()
@@ -532,7 +541,7 @@ async def in_host(message: Message, state: FSMContext, bot: Bot):
     await state.clear()
     ok, msg = set_host_role(uid)
     await message.answer(msg)
-    if ok and not await notify(bot, uid, "Siz host qilib qo'shildingiz."):
+    if ok and not await notify(bot, uid, "Siz host qilib qo'shildingiz.\n\n⚙️ Boshlashdan oldin <b>Sozlamalar</b> bo'limidan kerakli sozlamalarni o'zgartiring: zaddeshka vaqti, parol, host lichkasi (kik), ogohlantirish va kartalar."):
         await message.answer("Eslatma: u botga hali /start bosmagan, xabar yetmadi.")
     text, markup = hosts_view()
     await message.answer(text, reply_markup=markup)

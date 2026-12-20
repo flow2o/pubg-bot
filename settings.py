@@ -11,7 +11,11 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 import db
 from common import (
     BTN_SETTINGS,
+    BTN_SHIFT_OTHER,
+    SHIFT_FREQUENT,
+    SHIFT_LIMIT,
     SHIFT_VALUES,
+    ibtn,
     main_kb,
     NOT_SPECIAL,
     HostOnly,
@@ -29,6 +33,7 @@ SHIFT_QUICK = SHIFT_VALUES  # +4 ... +11 (pastdagi tugmalar bilan bir xil)
 RESETS = {
     "shift": db.DEFAULT_SHIFT,
     "prefix": db.DEFAULT_PREFIX,
+    "pwfixed": "",
     "contact": "",
     "note": "",
     "maps": "",
@@ -49,8 +54,11 @@ def settings_view(uid: int):
     text = (
         "<b>Sozlamalar</b>\n\n"
         f"Vaqt farqi: <b>+{s['shift']}</b> daqiqa (ID yuborilgan vaqtdan)\n"
-        f"Parol: <b>{p}1, {p}2, {p}3 ...</b>\n"
-        f"Kik va zaddeshka: <b>{escape(s['contact']) or 'yo`q'}</b>\n"
+        + (f"Parol: <b>{escape(s['pwfixed'])}</b> (hamma cartada bir xil)\n"
+           if s["pwmode"] == "fixed" and s["pwfixed"] else f"Parol: <b>{p}1, {p}2, {p}3 ...</b> (carta bo'yicha)\n")
+        + (f"Host lichkasi (kik): <b>{escape(db.raw_contact(uid))}</b>\n" if db.raw_contact(uid)
+           else f"Host lichkasi (kik): <b>avtomatik</b> ({escape(s['contact']) or 'username yo`q'})\n")
+        +
         f"Ogohlantirish: {escape(s['note'])}\n"
         f"Kartalar: {escape(', '.join(s['maps']))}\n\n"
         "<b>Post namunasi:</b>\n\n" + sample
@@ -58,18 +66,17 @@ def settings_view(uid: int):
     rows = [
         *[
             [
-                InlineKeyboardButton(
-                    text=("✓ " if s["shift"] == n else "") + f"+{n}",
-                    callback_data=f"st:shift:{n}",
-                )
+                ibtn(("✅ " if s["shift"] == n else "") + f"+{n}",
+                     "danger" if s["shift"] == n else ("success" if n in SHIFT_FREQUENT else "primary"),
+                     callback_data=f"st:shift:{n}")
                 for n in SHIFT_QUICK[i:i + 4]
             ]
             for i in range(0, len(SHIFT_QUICK), 4)
         ],
-        [InlineKeyboardButton(text="Boshqa vaqt", callback_data="st:edit:shift")],
+        [ibtn("➕ Boshqa vaqt (0 dan 600 gacha)", "primary", callback_data="st:edit:shift")],
         [
-            InlineKeyboardButton(text="Parol", callback_data="st:edit:prefix"),
-            InlineKeyboardButton(text="Kik / zaddeshka", callback_data="st:edit:contact"),
+            InlineKeyboardButton(text="Parol", callback_data="st:pwmenu"),
+            InlineKeyboardButton(text="Host lichkasi (kik)", callback_data="st:ctmenu"),
         ],
         [
             InlineKeyboardButton(text="Ogohlantirish", callback_data="st:edit:note"),
@@ -86,7 +93,7 @@ def prompt_for(field: str, uid: int) -> str:
     if field == "shift":
         return (
             "Start time ID yuborilgan vaqtdan necha daqiqa keyin bo'lsin?\n"
-            "Son yuboring (0 dan 120 gacha). Masalan: 7\n\n"
+            f"Son yuboring (0 dan {SHIFT_LIMIT} gacha). Masalan: 12\n\n"
             f"Hozir: +{s['shift']}"
         )
     if field == "prefix":
@@ -94,10 +101,15 @@ def prompt_for(field: str, uid: int) -> str:
             "Parol boshlanishini yuboring. Masalan: g  (g1, g2, g3...)\n\n"
             f"Hozir: {escape(s['prefix'])}"
         )
+    if field == "pwfixed":
+        return (
+            "Hamma cartada bir xil bo'ladigan parolni yuboring. Masalan: vip yoki 1\n\n"
+            f"Hozir: {escape(s['pwfixed']) or 'yo`q'}"
+        )
     if field == "contact":
         return (
-            "Kik va zaddeshka uchun username yuboring. Masalan: @flowww2o\n\n"
-            f"Hozir: {escape(s['contact']) or 'yo`q'}"
+            "Host lichkasi uchun username yuboring. Masalan: @flowww2o\n\n"
+            f"Hozir: {escape(db.raw_contact(uid)) or 'avtomatik'}"
         )
     if field == "note":
         return (
@@ -121,9 +133,10 @@ def prompt_for(field: str, uid: int) -> str:
 
 
 def edit_kb(field: str) -> InlineKeyboardMarkup:
+    reset = "🤖 Avtomatik (mening Telegramim)" if field == "contact" else "Standartga qaytarish"
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="Standartga qaytarish", callback_data=f"st:reset:{field}")],
+            [InlineKeyboardButton(text=reset, callback_data=f"st:reset:{field}")],
             [InlineKeyboardButton(text="Bekor qilish", callback_data="st:cancel")],
         ]
     )
@@ -147,12 +160,21 @@ async def open_settings(message: Message, state: FSMContext):
     await message.answer(text, reply_markup=kb)
 
 
+@router.message(F.text == BTN_SHIFT_OTHER)
+async def shift_other(message: Message, state: FSMContext):
+    u = message.from_user
+    db.upsert_user(u.id, u.username, u.full_name)
+    await state.set_state(SettingEdit.waiting_value)
+    await state.update_data(field="shift")
+    await message.answer(prompt_for("shift", u.id), reply_markup=edit_kb("shift"))
+
+
 @router.message(Command("vaqt"))
 async def cmd_shift(message: Message, command: CommandObject):
     u = message.from_user
     arg = (command.args or "").strip().lstrip("+")
-    if not arg.isdigit() or not (0 <= int(arg) <= 120):
-        await message.answer("Masalan: /vaqt 5  (0 dan 120 gacha daqiqa)")
+    if not arg.isdigit() or not (0 <= int(arg) <= SHIFT_LIMIT):
+        await message.answer(f"Masalan: /vaqt 5  (0 dan {SHIFT_LIMIT} gacha daqiqa)")
         return
     db.upsert_user(u.id, u.username, u.full_name)
     db.set_setting(u.id, "shift", int(arg))
@@ -172,12 +194,41 @@ async def st_callback(cb: CallbackQuery, state: FSMContext):
 
     if act == "shift":
         n = int(parts[2])
-        if 0 <= n <= 120:
+        if 0 <= n <= SHIFT_LIMIT:
             db.set_setting(uid, "shift", n)
             toast = f"Saqlandi: +{n}"
         await state.clear()
         text, kb = settings_view(uid)
         await safe_edit(cb, text, kb)
+
+    elif act == "pwmenu":
+        await state.clear()
+        s = db.get_settings(uid)
+        cur = "doim bir xil: " + s["pwfixed"] if s["pwmode"] == "fixed" and s["pwfixed"] else "carta bo'yicha"
+        await safe_edit(cb, f"<b>Parol turi</b>\nHozir: <b>{escape(cur)}</b>\n\n"
+                            "🔁 <b>Carta bo'yicha</b>: g1, g2, g3, g4, g5 (har cartada o'zgaradi)\n"
+                            "📌 <b>Doim bir xil</b>: hamma cartada bitta parol (masalan 1 yoki vip)",
+                        InlineKeyboardMarkup(inline_keyboard=[
+                            [ibtn("🔁 Carta bo'yicha (g1, g2…)", "primary", callback_data="st:pw:seq")],
+                            [ibtn("📌 Doim bir xil", "success", callback_data="st:pw:fixed")],
+                            [InlineKeyboardButton(text="Orqaga", callback_data="st:cancel")]]))
+
+    elif act == "pw":
+        field = "prefix" if parts[2] == "seq" else "pwfixed"
+        db.set_text(f"pwmode_{uid}", "seq" if parts[2] == "seq" else "fixed")
+        await state.set_state(SettingEdit.waiting_value)
+        await state.update_data(field=field)
+        await safe_edit(cb, prompt_for(field, uid), edit_kb(field))
+
+    elif act == "ctmenu":
+        await state.clear()
+        raw = db.raw_contact(uid)
+        await safe_edit(cb, "<b>Host lichkasi (kik va zaddeshka uchun)</b>\nHozir: "
+                            f"<b>{escape(raw) if raw else 'avtomatik (o`zingizning Telegramingiz)'}</b>",
+                        InlineKeyboardMarkup(inline_keyboard=[
+                            [ibtn("🤖 Avtomatik (mening Telegramim)", "success", callback_data="st:reset:contact")],
+                            [ibtn("✏️ Username yozish (@...)", "primary", callback_data="st:edit:contact")],
+                            [InlineKeyboardButton(text="Orqaga", callback_data="st:cancel")]]))
 
     elif act == "edit" and parts[2] in RESETS:
         field = parts[2]
@@ -186,7 +237,11 @@ async def st_callback(cb: CallbackQuery, state: FSMContext):
         await safe_edit(cb, prompt_for(field, uid), edit_kb(field))
 
     elif act == "reset" and parts[2] in RESETS:
-        db.set_setting(uid, parts[2], RESETS[parts[2]])
+        if parts[2] == "pwfixed":
+            db.set_text(f"pwfixed_{uid}", "")
+            db.set_text(f"pwmode_{uid}", "seq")
+        else:
+            db.set_setting(uid, parts[2], RESETS[parts[2]])
         await state.clear()
         toast = "Standartga qaytarildi"
         text, kb = settings_view(uid)
@@ -212,16 +267,22 @@ async def got_value(message: Message, state: FSMContext):
 
     if field == "shift":
         t = raw.lstrip("+")
-        if t.isdigit() and 0 <= int(t) <= 120:
+        if t.isdigit() and 0 <= int(t) <= SHIFT_LIMIT:
             value = int(t)
         else:
-            err = "Faqat 0 dan 120 gacha son yuboring. Masalan: 7"
+            err = f"Faqat 0 dan {SHIFT_LIMIT} gacha son yuboring. Masalan: 12"
 
     elif field == "prefix":
         if 1 <= len(raw) <= 10 and " " not in raw:
             value = raw
         else:
             err = "Parol boshlanishi 1-10 belgi, bo'shliqsiz bo'lsin. Masalan: g"
+
+    elif field == "pwfixed":
+        if 1 <= len(raw) <= 20 and " " not in raw:
+            value = raw
+        else:
+            err = "Parol 1-20 belgi, bo'shliqsiz bo'lsin. Masalan: vip"
 
     elif field == "contact":
         if 1 <= len(raw) <= 64:
@@ -265,7 +326,13 @@ async def got_value(message: Message, state: FSMContext):
         await message.answer(err + "\n\nQayta yuboring yoki Bekor qilishni bosing.")
         return
 
-    db.set_setting(uid, field, value)
+    if field == "pwfixed":
+        db.set_text(f"pwfixed_{uid}", value)
+        db.set_text(f"pwmode_{uid}", "fixed")
+    else:
+        if field == "prefix":
+            db.set_text(f"pwmode_{uid}", "seq")
+        db.set_setting(uid, field, value)
     await state.clear()
     await message.answer("Saqlandi.", reply_markup=main_kb(uid))  # pastdagi vaqt tugmalari yangilanadi
     text, kb = settings_view(uid)

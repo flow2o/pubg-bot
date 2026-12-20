@@ -45,6 +45,10 @@ BTN_ADMIN = "Admin panel"
 BTN_REDO = "Oldingisini qayta"
 BTN_PICK = "Kartani tanlash"
 BTN_PTS = "📊 Natija hisoblash"
+BTN_PTS_CALC = "📊 PTS CALCULATOR / REZ HISOBLASH"
+BTN_PTS_DL = "📥 REZNI YUKLAB OLISH"
+BTN_PTS_TOP = "🏆 TOP FRAGGERS"
+BTN_PTS_DESIGN = "🎨 DIZAYNLAR"
 BTN_CANCEL = "Bekor qilish"
 BTN_SLOTS = "Slot nomlari"
 BTN_BACK = "Orqaga"
@@ -54,7 +58,10 @@ BTN_AI_STOP = "Chatni tugatish"
 BTN_AI_NEW = "Yangi suhbat"
 
 # Pastdagi vaqt tugmalari: +4 ... +11 (ID yuborilgan vaqtga qo'shiladigan daqiqa)
-SHIFT_MIN, SHIFT_MAX = 4, 11
+SHIFT_MIN, SHIFT_MAX = 4, 10
+SHIFT_FREQUENT = (4, 5, 6, 10)  # eng ko'p ishlatiladiganlar: alohida rang
+SHIFT_LIMIT = 600  # "Boshqa" orqali kiritiladigan eng katta qiymat (daqiqa)
+BTN_SHIFT_OTHER = "➕ Boshqa vaqt"
 SHIFT_VALUES = tuple(range(SHIFT_MIN, SHIFT_MAX + 1))
 SHIFT_MARK = "✅ "
 
@@ -68,17 +75,17 @@ def parse_shift_text(text: str | None) -> int | None:
     t = (text or "").strip()
     if t.startswith(SHIFT_MARK.strip()):
         t = t[len(SHIFT_MARK.strip()):].strip()
-    if t.startswith("+") and t[1:].isdigit() and int(t[1:]) in SHIFT_VALUES:
+    if t.startswith("+") and t[1:].isdigit() and 0 <= int(t[1:]) <= SHIFT_LIMIT:
         return int(t[1:])
     return None
 
 
-SHIFT_TEXTS = [shift_text(n, a) for n in SHIFT_VALUES for a in (False, True)]
+SHIFT_TEXTS = [shift_text(n, a) for n in SHIFT_VALUES for a in (False, True)] + [BTN_SHIFT_OTHER]
 
 MENU_TEXTS = [
     BTN_CHANNELS, BTN_GUIDE, BTN_CONTACT, BTN_CREATE,
     BTN_SETTINGS, BTN_ADMIN, BTN_REDO, BTN_PICK, BTN_CANCEL,
-    BTN_SLOTS, BTN_BACK, BTN_FIX, BTN_PTS, BTN_AI, BTN_AI_STOP, BTN_AI_NEW,
+    BTN_SLOTS, BTN_BACK, BTN_FIX, BTN_PTS, BTN_PTS_CALC, BTN_PTS_DL, BTN_PTS_TOP, BTN_PTS_DESIGN, BTN_AI, BTN_AI_STOP, BTN_AI_NEW,
 ] + SHIFT_TEXTS
 
 # Holat (FSM) ichida menyu tugmalari va buyruqlar qiymat sifatida qabul qilinmasin
@@ -152,11 +159,17 @@ def ibtn(text: str, style: str | None = None, **kwargs) -> InlineKeyboardButton:
 def shift_rows(uid: int) -> list[list[KeyboardButton]]:
     """Pastdagi vaqt tugmalari (+4 ... +11), tanlangani ✅ bilan."""
     current = db.get_settings(uid)["shift"]
+    vals = list(SHIFT_VALUES)
+    if current not in vals:  # "Boshqa" orqali kiritilgan qiymat ham tugma bo'lib turadi
+        vals.append(current)
     buttons = [
-        rbtn(shift_text(n, n == current), "success" if n == current else "primary")
-        for n in SHIFT_VALUES
+        rbtn(shift_text(n, n == current),
+             "danger" if n == current else ("success" if n in SHIFT_FREQUENT else "primary"))
+        for n in vals
     ]
-    return [buttons[i:i + 4] for i in range(0, len(buttons), 4)]
+    rows = [buttons[i:i + 4] for i in range(0, len(buttons), 4)]
+    rows.append([rbtn(BTN_SHIFT_OTHER, "primary")])
+    return rows
 
 
 def main_kb(uid: int):
@@ -268,7 +281,7 @@ def render_post(s: dict, n: int, map_: str, lobby_id: str, start: str) -> str:
             n=n,
             map=escape(map_),
             id=_id_html(s["template"], lobby_id),
-            pw=escape(f"{s['prefix']}{n}"),
+            pw=escape(s["pwfixed"] if s.get("pwmode") == "fixed" and s.get("pwfixed") else f"{s['prefix']}{n}"),
             time=start,
             contact=escape(s["contact"]),
             note=escape(s["note"]),

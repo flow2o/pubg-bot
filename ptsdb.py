@@ -42,8 +42,24 @@ def init() -> None:
             note TEXT NOT NULL DEFAULT '',
             created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS t_roster(
+            tid INTEGER NOT NULL,
+            slot INTEGER NOT NULL,
+            players TEXT NOT NULL DEFAULT '[]',
+            PRIMARY KEY(tid, slot)
+        );
+        CREATE TABLE IF NOT EXISTS t_players(
+            tid INTEGER NOT NULL,
+            num INTEGER NOT NULL,
+            slot INTEGER NOT NULL DEFAULT 0,
+            name TEXT NOT NULL,
+            kills INTEGER NOT NULL DEFAULT 0
+        );
         """
     )
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(t_tournaments)")}
+    if "total" not in cols:
+        conn.execute("ALTER TABLE t_tournaments ADD COLUMN total INTEGER NOT NULL DEFAULT 4")
     conn.commit()
 
 
@@ -69,7 +85,14 @@ def list_tournaments(uid: int, limit: int = 20):
     ).fetchall()
 
 
+def set_total(tid: int, total: int) -> None:
+    conn.execute("UPDATE t_tournaments SET total=? WHERE id=?", (total, tid))
+    conn.commit()
+
+
 def delete_tournament(tid: int) -> None:
+    conn.execute("DELETE FROM t_roster WHERE tid=?", (tid,))
+    conn.execute("DELETE FROM t_players WHERE tid=?", (tid,))
     conn.execute("DELETE FROM t_results WHERE match_id IN (SELECT id FROM t_matches WHERE tid=?)", (tid,))
     conn.execute("DELETE FROM t_matches WHERE tid=?", (tid,))
     conn.execute("DELETE FROM t_adjust WHERE tid=?", (tid,))
@@ -147,6 +170,9 @@ def save_match(tid: int, num: int, entries, replace_mid: int | None = None) -> i
 
 
 def delete_match(mid: int) -> None:
+    m = get_match(mid)
+    if m:
+        conn.execute("DELETE FROM t_players WHERE tid=? AND num=?", (m["tid"], m["num"]))
     conn.execute("DELETE FROM t_results WHERE match_id=?", (mid,))
     conn.execute("DELETE FROM t_matches WHERE id=?", (mid,))
     conn.commit()
@@ -203,3 +229,53 @@ def recent_adjusts(tid: int, limit: int = 15):
            JOIN t_teams t ON t.id=a.team_id WHERE a.tid=? ORDER BY a.id DESC LIMIT ?""",
         (tid, limit),
     ).fetchall()
+
+
+# ---------- PRO: o'yinchilar ro'yxati va o'yinchi killari (Top Fraggers) ----------
+
+def set_roster(tid: int, roster: dict[int, list[str]]) -> None:
+    """roster: {slot: [o'yinchi ismlari]} (mavjud slotlar yangilanadi)."""
+    import json
+    for slot, players in roster.items():
+        conn.execute(
+            "INSERT INTO t_roster(tid, slot, players) VALUES(?, ?, ?) "
+            "ON CONFLICT(tid, slot) DO UPDATE SET players=excluded.players",
+            (tid, slot, json.dumps(players, ensure_ascii=False)),
+        )
+    conn.commit()
+
+
+def get_roster(tid: int) -> dict[int, list[str]]:
+    import json
+    return {r["slot"]: json.loads(r["players"]) for r in
+            conn.execute("SELECT slot, players FROM t_roster WHERE tid=?", (tid,))}
+
+
+def set_players(tid: int, num: int, rows) -> None:
+    """rows: [(slot, name, kills)] - shu o'yin uchun avvalgilarini almashtiradi."""
+    conn.execute("DELETE FROM t_players WHERE tid=? AND num=?", (tid, num))
+    conn.executemany("INSERT INTO t_players(tid, num, slot, name, kills) VALUES(?, ?, ?, ?, ?)",
+                     [(tid, num, s, n, k) for s, n, k in rows])
+    conn.commit()
+
+
+def top_fraggers(tid: int, limit: int = 5, upto: int | None = None):
+    sql = "SELECT name, slot, SUM(kills) AS kills FROM t_players WHERE tid=?"
+    args = [tid]
+    if upto:
+        sql += " AND num<=?"
+        args.append(upto)
+    sql += " GROUP BY name, slot HAVING SUM(kills)>0 ORDER BY kills DESC, name LIMIT ?"
+    args.append(limit)
+    return conn.execute(sql, args).fetchall()
+
+
+def add_fragger(tid: int, name: str, kills: int) -> None:
+    """Qo'lda kiritilgan o'yinchi (o'yin raqami 0)."""
+    conn.execute("INSERT INTO t_players(tid, num, slot, name, kills) VALUES(?, 0, 0, ?, ?)", (tid, name, kills))
+    conn.commit()
+
+
+def clear_manual_fraggers(tid: int) -> None:
+    conn.execute("DELETE FROM t_players WHERE tid=? AND num=0", (tid,))
+    conn.commit()

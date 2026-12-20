@@ -31,6 +31,7 @@ import db
 import fix
 import keepalive
 import ocr
+import pro
 import pts
 import ptsdb
 import settings
@@ -49,6 +50,7 @@ from common import (
     BTN_REDO,
     DEFAULT_TEXTS,
     NOT_SPECIAL,
+    is_admin,
     SHIFT_TEXTS,
     TZ,
     flow_kb,
@@ -95,6 +97,24 @@ class FallbackMessage(Message):
 
     async def delete(self, **kwargs):
         return None
+
+
+class PauseMiddleware(BaseMiddleware):
+    """Admin botni to'xtatganda: adminlardan boshqalarga "ta'mirda" xabari."""
+
+    async def __call__(self, handler, event, data):
+        user = getattr(event, "from_user", None)
+        if user and db.get_text("paused", "0") == "1" and not is_admin(user.id):
+            text = ("🛠 Bot vaqtincha ta'mirda. Muammo bo'lsa @sayfullayev2o ga yozing.")
+            try:
+                if hasattr(event, "data"):
+                    await event.answer(text, show_alert=True)
+                else:
+                    await event.answer(text)
+            except Exception:
+                pass
+            return None
+        return await handler(event, data)
 
 
 class StaleCallbackMiddleware(BaseMiddleware):
@@ -362,7 +382,7 @@ async def choose_count(cb: CallbackQuery, state: FSMContext):
 
 # ---------- pastdagi vaqt tugmalari: +4 ... +11 ----------
 
-@router.message(F.text.in_(SHIFT_TEXTS))
+@router.message(F.text.func(lambda t: parse_shift_text(t) is not None))
 async def shift_button(message: Message, state: FSMContext, bot: Bot):
     u = message.from_user
     if not is_host(u.id):
@@ -554,7 +574,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: v13 (stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: v15 (stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
@@ -601,14 +621,18 @@ async def main():
         db.set_role(aid, "admin")
 
     bot = Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    await backup.auto_restore(bot)  # Render'da baza o'chgan bo'lsa, qadalgan zaxiradan tiklaydi
     dp = Dispatcher(storage=SqliteStorage())  # holat bazada: qayta ishga tushsa ham saqlanadi
     dp.errors.register(on_error)
     # Majburiy obuna: adminlardan tashqari hamma uchun, har qanday handler'dan oldin
     dp.callback_query.outer_middleware(StaleCallbackMiddleware())
+    dp.message.outer_middleware(PauseMiddleware())
+    dp.callback_query.outer_middleware(PauseMiddleware())
     dp.message.outer_middleware(sub.SubscriptionMiddleware())
     dp.callback_query.outer_middleware(sub.SubscriptionMiddleware())
     # Tartib muhim: avval obuna tekshiruvi, menyu va post oqimi, keyin sozlamalar va admin panel
     dp.include_router(sub.router)
+    dp.include_router(pro.router)  # rasm qabul qilish (PRO holatida) OCR dan oldin
     dp.include_router(router)
     dp.include_router(ai.router)
     dp.include_router(pts.router)
@@ -625,6 +649,11 @@ async def main():
         await dp.start_polling(bot)
     finally:
         backup_task.cancel()
+        try:
+            if not backup.is_fresh():
+                await backup.save_pinned(bot)  # o'chirishdan oldin oxirgi zaxira
+        except Exception:
+            pass
         if web_runner:
             await web_runner.cleanup()
         await userbot.shutdown()

@@ -7,11 +7,12 @@ import asyncio
 import logging
 import os
 import sqlite3
+import time
 from datetime import datetime
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, Filter
-from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardMarkup, InputMediaDocument, Message
 
 import db
 from common import ADMIN_IDS, TZ, AdminOnly, ibtn
@@ -69,23 +70,110 @@ def is_fresh() -> bool:
     return hosts == 0 and posts == 0
 
 
+SAVE_MIN_GAP = 300  # soniya: o'zgarish bo'lsa ham zaxirani shundan tez-tez yangilamaydi
+_last_changes = -1
+_last_save = 0.0
+
+
+async def _pinned_doc(bot: Bot, aid: int):
+    """Admin lichkasidagi qadalgan zaxira xabarini topadi (message, document) yoki None."""
+    try:
+        chat = await bot.get_chat(aid)
+    except Exception:
+        return None
+    m = getattr(chat, "pinned_message", None)
+    if m and m.document and (m.document.file_name or "").lower().endswith(".db"):
+        return m
+    return None
+
+
+async def save_pinned(bot: Bot) -> bool:
+    """Bazani birinchi ishlayotgan admin lichkasidagi BITTA qadalgan xabarga yozadi (tahrirlab).
+
+    Shu xabar Telegram'da qoladi, shuning uchun Render'da qayta ishga tushsa ham baza tiklanadi.
+    """
+    global _last_changes, _last_save
+    path = await asyncio.to_thread(snapshot)
+    name = f"bot-{datetime.now(TZ):%Y%m%d-%H%M}.db"
+    for aid in ADMIN_IDS:
+        try:
+            m = await _pinned_doc(bot, aid)
+            if m:
+                try:
+                    await bot.edit_message_media(
+                        chat_id=aid, message_id=m.message_id,
+                        media=InputMediaDocument(media=FSInputFile(path, filename=name),
+                                                 caption="Avtomatik zaxira (o'zgartirmang, o'chirmang)"),
+                    )
+                except Exception as e:
+                    if "not modified" not in str(e).lower():
+                        raise
+            else:
+                sent = await bot.send_document(
+                    aid, FSInputFile(path, filename=name),
+                    caption="Avtomatik zaxira (o'zgartirmang, o'chirmang)", disable_notification=True)
+                await bot.pin_chat_message(aid, sent.message_id, disable_notification=True)
+            _last_changes = db.conn.total_changes
+            _last_save = time.time()
+            return True
+        except Exception:
+            logging.exception("qadalgan zaxirani yozib bo'lmadi: %s", aid)
+    return False
+
+
+async def auto_restore(bot: Bot) -> None:
+    """Ishga tushganda baza bo'sh bo'lsa, qadalgan zaxiradan avtomatik tiklaydi."""
+    if not is_fresh():
+        return
+    for aid in ADMIN_IDS:
+        m = await _pinned_doc(bot, aid)
+        if not m:
+            continue
+        tmp = db.DATA_DIR / "restore-tmp.db"
+        try:
+            buf = await bot.download(m.document.file_id)
+            tmp.write_bytes(buf.read())
+            ok, info = await asyncio.to_thread(restore_from, tmp)
+            if ok:
+                logging.info("baza avtomatik tiklandi: %s", info)
+                import ptsdb
+                ptsdb.init()
+                return
+        except Exception:
+            logging.exception("avtomatik tiklashda xato")
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+
+
 async def loop(bot: Bot) -> None:
-    """Fon vazifasi: baza bo'sh bo'lsa ogohlantiradi, so'ng muntazam zaxira yuboradi."""
-    await asyncio.sleep(20)
+    """Fon vazifasi: baza o'zgarganda qadalgan zaxirani yangilaydi; kuniga bir marta alohida nusxa ham yuboradi."""
+    global _last_changes
+    _last_changes = db.conn.total_changes
+    await asyncio.sleep(30)
     if is_fresh() and os.getenv("PORT"):
         for aid in ADMIN_IDS:
             try:
                 await bot.send_message(
                     aid,
-                    "ℹ️ Baza bo'sh (yangi ishga tushdi). Avval zaxira bo'lsa, oxirgi bot-....db "
-                    "faylni shu yerga yuboring, tiklayman.",
+                    "ℹ️ Baza bo'sh (yangi ishga tushdi) va qadalgan zaxira topilmadi. "
+                    "Oxirgi bot-....db faylni shu yerga yuborsangiz tiklayman.",
                 )
             except Exception:
                 pass
+    last_daily = time.time()
     while True:
-        await asyncio.sleep(BACKUP_HOURS * 3600)
-        if not is_fresh():
-            await send_backup(bot, "avtomatik")
+        await asyncio.sleep(60)
+        try:
+            if is_fresh():
+                continue
+            if db.conn.total_changes != _last_changes and time.time() - _last_save >= SAVE_MIN_GAP:
+                await save_pinned(bot)
+            if time.time() - last_daily >= BACKUP_HOURS * 3600:
+                last_daily = time.time()
+                await send_backup(bot, "avtomatik")
+        except Exception:
+            logging.exception("zaxira siklida xato")
 
 
 @router.message(Command("backup"))

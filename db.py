@@ -197,7 +197,19 @@ def _parse_maps(raw: str) -> list[str]:
     return items if len(items) == 5 else list(DEFAULT_MAPS)
 
 
+def raw_contact(uid: int) -> str:
+    row = conn.execute("SELECT contact FROM users WHERE id=?", (uid,)).fetchone()
+    return (row["contact"] or "") if row else ""
+
+
 def get_settings(uid: int) -> dict:
+    s = _get_settings(uid)
+    s["pwmode"] = get_text(f"pwmode_{uid}", "seq")  # seq: g1,g2,... | fixed: hamma cartada bir xil
+    s["pwfixed"] = get_text(f"pwfixed_{uid}", "")
+    return s
+
+
+def _get_settings(uid: int) -> dict:
     row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
     if row is None:
         return {

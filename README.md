@@ -124,3 +124,15 @@ Oddiy foydalanuvchi uchun soatiga 40 ta xabar limiti bor (`ai.py` ichida `USER_L
 
 ## 📊 Natija hisoblash (pts)
 Hostlar uchun: asosiy menyudagi **📊 Natija hisoblash** tugmasi. Turnir ochish (kanal nomi + host nomi), jamoalar (1–25 slot, bittalab yoki hammasini birdan), har o'yin uchun Top1, Top2… bo'yicha jamoa va kill kiritish (tugmalar bilan), bonus/jarima ±1–20, tezkor jarimalar (parashyut −10, samares −10, samares ob yurish −5), umumiy jadval rasmi va matn ko'rinishi. Reglament: 10/6/5/4/3/2/1/1, 1 kill = 1 pts; tenglikda Top1 soni → PP → oxirgi o'yin o'rni.
+
+### v14
+- Pastki menyu: PTS CALCULATOR, Rezni yuklab olish, Top Fraggers, Dizaynlar; Match N tugmalari, kill 0–30.
+- PRO (beta 20–27 dekabr): rasmlardan avtomatik o'qish (AI ko'rish kerak).
+- Baza Telegramdagi qadalgan zaxiradan avtomatik tiklanadi (Render qayta ishga tushsa ham hostlar/turnirlar saqlanadi).
+- Admin panel: «Botni vaqtincha to'xtatish».
+
+### v15
+- Zaddeshka tugmalari +4…+10 (4, 5, 6, 10 alohida rangda), «Boshqa vaqt» 0–600 daqiqa.
+- Host lichkasi: avtomatik (tugmani bosgan hostning Telegrami) yoki @username.
+- Parol: carta bo'yicha (g1, g2…) yoki doim bir xil.
+- Yangi hostga sozlamalarni o'zgartirish eslatmasi.
