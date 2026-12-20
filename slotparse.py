@@ -40,15 +40,8 @@ def clean_name(name: str) -> str:
     return re.sub(r"\s+", " ", out).strip(_EDGE + " ")
 
 
-def parse_slots(text: str) -> list[str]:
-    """Slot matnidan jamoa nomlarini tartib bilan qaytaradi.
-
-    - raqamdan keyingi matn olinadi (har qanday format), "|" dan keyingi qism, @teglar, emoji
-      va bezak belgilar olib tashlanadi;
-    - bo'sh slotlar ("19 - ") va "вход" slotlari tashlab yuboriladi;
-    - sarlavha qatorlari (ETAP, TIME, MAPS, PRIZE POOL va h.k.) e'tiborga olinmaydi.
-    """
-    names: list[str] = []
+def _iter_slots(text: str):
+    """(slot raqami, jamoa nomi) juftliklarini tartib bilan beradi."""
     for line in (text or "").splitlines():
         line = line.strip()
         if _TIME_LINE.match(line):  # "20:00 ..." vaqt qatori slot emas
@@ -66,5 +59,43 @@ def parse_slots(text: str) -> list[str]:
         name = clean_name(name)
         if not name or _RESERVED.match(name):
             continue
-        names.append(name)
-    return names
+        yield int(m.group(1)), name
+
+
+def parse_slots(text: str) -> list[str]:
+    """Slot matnidan jamoa nomlarini tartib bilan qaytaradi.
+
+    - raqamdan keyingi matn olinadi (har qanday format), "|" dan keyingi qism, @teglar, emoji
+      va bezak belgilar olib tashlanadi;
+    - bo'sh slotlar ("19 - ") va "вход" slotlari tashlab yuboriladi;
+    - sarlavha qatorlari (ETAP, TIME, MAPS, PRIZE POOL va h.k.) e'tiborga olinmaydi.
+    """
+    return [name for _, name in _iter_slots(text)]
+
+
+def clean_team_name(raw: str, limit: int = 40) -> str:
+    """Bitta jamoa nomini tozalaydi: "|" dan keyingi qism, @teglar, emoji va bezaklar olib tashlanadi."""
+    name = (raw or "").split("|", 1)[0]
+    name = _TAGS.sub(" ", name)
+    name = clean_name(name)
+    if not name or not re.search(r"\w", name) or _RESERVED.match(name):
+        return ""
+    return name[:limit].strip()
+
+
+def parse_team_list(text: str, start: int = 3):
+    """Jamoa ro'yxatini [(slot, nom)] ga aylantiradi.
+
+    Qatorlarda raqam bo'lsa, o'sha slotlar olinadi. Raqam bo'lmasa, har bir qator bitta jamoa
+    deb olinadi va `start` slotdan tartib bilan raqamlanadi.
+    Qaytaradi: (juftliklar, raqamli_mi)
+    """
+    pairs = list(_iter_slots(text))
+    if pairs:
+        return pairs, True
+    names = []
+    for line in (text or "").splitlines():
+        name = clean_team_name(line)
+        if name:
+            names.append(name)
+    return [(start + i, n) for i, n in enumerate(names)], False

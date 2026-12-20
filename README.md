@@ -121,3 +121,6 @@ Oddiy foydalanuvchi uchun soatiga 40 ta xabar limiti bor (`ai.py` ichida `USER_L
 3. Render uxlamasligi uchun https://uptimerobot.com da HTTP monitor yarating: manzil `https://<xizmat>.onrender.com/health`, har 5 daqiqada.
 4. Baza zaxirasi: bot `bot.db` ni adminlarga har 6 soatda (`BACKUP_HOURS`) fayl qilib yuboradi, `/backup` buyrug'i hozir yuboradi.
    Baza o'chib ketsa (Render qayta ishga tushganda), oxirgi `bot-....db` faylni botga yuboring va "Ha, tiklash" ni bosing.
+
+## 📊 Natija hisoblash (pts)
+Hostlar uchun: asosiy menyudagi **📊 Natija hisoblash** tugmasi. Turnir ochish (kanal nomi + host nomi), jamoalar (1–25 slot, bittalab yoki hammasini birdan), har o'yin uchun Top1, Top2… bo'yicha jamoa va kill kiritish (tugmalar bilan), bonus/jarima ±1–20, tezkor jarimalar (parashyut −10, samares −10, samares ob yurish −5), umumiy jadval rasmi va matn ko'rinishi. Reglament: 10/6/5/4/3/2/1/1, 1 kill = 1 pts; tenglikda Top1 soni → PP → oxirgi o'yin o'rni.

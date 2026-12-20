@@ -44,6 +44,7 @@ BTN_SETTINGS = "Sozlamalar"
 BTN_ADMIN = "Admin panel"
 BTN_REDO = "Oldingisini qayta"
 BTN_PICK = "Kartani tanlash"
+BTN_PTS = "📊 Natija hisoblash"
 BTN_CANCEL = "Bekor qilish"
 BTN_SLOTS = "Slot nomlari"
 BTN_BACK = "Orqaga"
@@ -77,7 +78,7 @@ SHIFT_TEXTS = [shift_text(n, a) for n in SHIFT_VALUES for a in (False, True)]
 MENU_TEXTS = [
     BTN_CHANNELS, BTN_GUIDE, BTN_CONTACT, BTN_CREATE,
     BTN_SETTINGS, BTN_ADMIN, BTN_REDO, BTN_PICK, BTN_CANCEL,
-    BTN_SLOTS, BTN_BACK, BTN_FIX, BTN_AI, BTN_AI_STOP, BTN_AI_NEW,
+    BTN_SLOTS, BTN_BACK, BTN_FIX, BTN_PTS, BTN_AI, BTN_AI_STOP, BTN_AI_NEW,
 ] + SHIFT_TEXTS
 
 # Holat (FSM) ichida menyu tugmalari va buyruqlar qiymat sifatida qabul qilinmasin
@@ -163,6 +164,7 @@ def main_kb(uid: int):
     if is_host(uid):
         rows.append([rbtn(BTN_CREATE, "success"), rbtn(BTN_SETTINGS, "primary")])
         rows.append([rbtn(BTN_SLOTS, "primary"), rbtn(BTN_FIX, "primary")])
+        rows.append([rbtn(BTN_PTS, "success")])
     pub = [KeyboardButton(text=t) for key, t in PUBLIC_BUTTONS[:2] if db.get_flag(key)]
     if pub:
         rows.append(pub)

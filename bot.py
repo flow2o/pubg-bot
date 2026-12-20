@@ -31,6 +31,8 @@ import db
 import fix
 import keepalive
 import ocr
+import pts
+import ptsdb
 import settings
 import slots
 import sub
@@ -552,7 +554,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: v12 (stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: v13 (stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
@@ -594,6 +596,7 @@ async def main():
     if not token:
         raise SystemExit("BOT_TOKEN topilmadi. .env faylga yozing.")
     db.init()
+    ptsdb.init()
     for aid in ADMIN_IDS:
         db.set_role(aid, "admin")
 
@@ -608,6 +611,7 @@ async def main():
     dp.include_router(sub.router)
     dp.include_router(router)
     dp.include_router(ai.router)
+    dp.include_router(pts.router)
     dp.include_router(slots.router)
     dp.include_router(fix.router)
     dp.include_router(settings.router)
