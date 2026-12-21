@@ -36,7 +36,7 @@ ADMIN = [("stats", "Statistika"), ("broadcast", "Xabar yuborish"), ("ban", "Blok
          ("pro", "PRO ruxsatlari"), ("logs", "Xatolar tarixi"), ("ping", "Bot tezligi"), ("tugma", "Tugmalarni tahrirlash"),
          ("backup", "Zaxira nusxa"), ("version", "Versiya"), ("hosts", "Hostlar ro'yxati"), ("addhost", "Host qo'shish"),
          ("delhost", "Host o'chirish"), ("addadmin", "Admin qo'shish"), ("deladmin", "Admin o'chirish"),
-         ("settext", "Matnni o'zgartirish")]
+         ("settext", "Matnni o'zgartirish"), ("avto", "AVTO XABAR")]
 
 
 def _cmds(rows):

@@ -150,6 +150,7 @@ def unset_admin_role(actor: int, uid: int):
 
 def panel_view():
     items = [
+        ("📢 AVTO XABAR", "am:menu"),
         ("Statistika", "adm:stats"),
         ("Hostlar", "adm:hosts"),
         ("Adminlar", "adm:admins"),

@@ -26,6 +26,9 @@ from aiogram.types import (
 
 import admin
 import adminx
+import auto_message_db
+import auto_message_scheduler
+import auto_message_ui
 import guide
 import i18n
 import ai
@@ -576,7 +579,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: v17.2 (stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: v18 (stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
@@ -623,6 +626,7 @@ async def main():
         raise SystemExit("BOT_TOKEN topilmadi. .env faylga yozing.")
     db.init()
     ptsdb.init()
+    auto_message_db.init()   # v18: AVTO XABAR jadvallari (mavjud baza o'chirilmaydi)
     for aid in ADMIN_IDS:
         db.set_role(aid, "admin")
 
@@ -643,6 +647,8 @@ async def main():
     dp.callback_query.outer_middleware(sub.SubscriptionMiddleware())
     # Tartib muhim: avval obuna tekshiruvi, menyu va post oqimi, keyin sozlamalar va admin panel
     dp.include_router(sub.router)
+    dp.include_router(auto_message_ui.router)       # v18: AVTO XABAR (faqat ruxsatli adminlar)
+    dp.include_router(auto_message_ui.deny_router)
     dp.include_router(pro.router)  # rasm qabul qilish (PRO holatida) OCR dan oldin
     dp.include_router(cmds.router)  # /profil /cancel /turnirlar ... (rol bo'yicha)
     dp.include_router(router)
@@ -660,12 +666,15 @@ async def main():
     web_runner = await keepalive.start()          # Render uxlamasligi uchun (faqat PORT bo'lsa)
     backup_task = asyncio.create_task(backup.loop(bot))
     uptime_task = asyncio.create_task(uptime.loop(bot))
+    auto_task = asyncio.create_task(auto_message_scheduler.loop(bot))   # v18: AVTO XABAR jadvali
     try:
         asyncio.create_task(cmds.menu_loop(bot))  # «/» menyusi: ommaviy / host / admin
         await dp.start_polling(bot)
     finally:
         backup_task.cancel()
         uptime_task.cancel()
+        auto_task.cancel()
+        await auto_message_scheduler.shutdown()
         uptime.flush()
         try:
             if not backup.is_fresh():

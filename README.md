@@ -200,7 +200,7 @@ tashkilotchi (host), 2 qatorli gradient sarlavha (turnir nomi), Week/Day, 5 ta n
 Shriftlar: `fonts/Anton-Regular.ttf`, `fonts/Montserrat-VF.ttf` (OFL) + rus/xitoy/fransuz uchun zaxira shriftlar. Eski navy dizayn: `style="navy"`.
 Qolipni almashtirish uchun shu nomdagi rasmni (2400×2455) almashtiring; koordinatalar `render_fraggers_poster` ichida.
 
-### v18 — AI ko'rish (Gemini) bilan o'qish
+### v17.4 — AI ko'rish (Gemini) bilan o'qish
 `ai_vision.py`: har screenshot Gemini'ga yuboriladi (rasmlar PARALLEL, bir match ~5–15 soniya) va `result_ocr.Page` ko'rinishida
 qaytadi — parser, preview, tahrir, tasdiqlash o'zgarmagan. Model tartibi: `gemini-3.1-flash-lite` → `gemini-3-flash-preview` → `gemini-2.5-flash`
 (429/503 da qayta urinish, so'ng keyingi model). AI ishlamasa yoki kalit bo'lmasa avtomatik lokal OCR (Tesseract).
@@ -208,3 +208,44 @@ qaytadi — parser, preview, tahrir, tasdiqlash o'zgarmagan. Model tartibi: `gem
 - Modelga qat'iy qoida: nikni aynan ko'chirish, kill o'qilmasa `null` (hech qachon 0 emas), shubhali qatorlarga `unsure` — bot ularni «shubhali» deb belgilaydi.
 - `/ping` (admin) AI holatini ko'rsatadi. Testlar soxta javoblar bilan (`tests/test_ai_vision.py`); haqiqiy API sandbox'da sinalmagan.
 - Slotlar baribir lobby (jamoalar ro'yxati) rasmidan aniqlanadi.
+
+### v18 — 📢 AVTO XABAR (yangi modul)
+
+**Admin panel → 📢 AVTO XABAR** (yoki `/avto`). Bitta e'lonni (matn / rasm+izoh / video+izoh) tanlangan guruhlarga jadval
+bo'yicha ketma-ket yuboradi: guruhlar orasida N soniya, hamma guruh tugagach M soat kutadi va sikl takrorlanadi
+(interval sikl **tugaganidan** keyin boshlanadi). Xabar host/admin akkauntidan yuboriladi, shuning uchun avval
+Sozlamalar → Akkaunt orqali akkaunt ulangan bo'lishi kerak.
+
+**Menyu:** ➕ Yangi xabar · 📋 Boshqaruv · 👥 Guruhlar · ⏱ Jadval · 📊 Statistika · 📑 Shablonlar · 🕘 Admin tarixi · ⚙️ Sozlamalar.
+
+**Vazifa oqimi:** nom → xabar (formatlash, havola, emoji, spoyler saqlanadi; forward qilsa bo'ladi) → guruhlar (faqat akkaunt yoza
+oladiganlari tanlanadi, 🚫 belgilanganini tanlab bo'lmaydi) → jadval → preview → 🚀 Ishga tushirish.
+
+**Admin hamma narsani o'zi sozlaydi** (har vazifa uchun alohida):
+- ⏱ interval: 30 daq … 24 soat tugmalari yoki o'zi (`2`, `90m`, `1.5 soat`, `1:30`, `1 kun`);
+- ⏳ guruhlar orasidagi kutish («zaddeshka»): 3 … 60 soniya yoki o'zi (`12`, `1m`);
+- 🔁 takrorlash yoki bir marta; 🕐 boshlanish vaqti (`18:30`, `25.12 20:00`); 🏁 tugash sanasi; 🔢 sikllar soni;
+- ⚙️ Sozlamalar: yangi vazifalar uchun standart interval/kutish.
+- Bosh admin xavfsizlik chegaralarini belgilaydi: eng kam kutish (2 s), eng kam interval (5 daq), vazifadagi eng ko'p guruh (50),
+  akkaunt uchun kunlik limit (500), ketma-ket nechta xatodan keyin guruh o'chiriladi (3), kirish huquqi (barcha adminlar yoki ro'yxat).
+
+**Boshqaruv:** ⏸ Pauza · ▶️ Davom ettirish · ⏹ To'xtatish · 🔁 Qayta boshlash (yangi sikl darhol) · 📝 xabarni almashtirish ·
+👥 guruhlarni o'zgartirish (yuborilayotgan vazifada ham) · 🗑 o'chirish (tarix saqlanadi).
+
+**Himoya:** FloodWait (kutadi, uzun bo'lsa shu vaqtgacha to'xtab turadi) · restartdan keyin bazadan tiklanadi, sikl o'rtasidan davom etadi ·
+bir siklda bir guruhga ikki marta yuborilmaydi (yuborishdan oldin bazaga yoziladi, noaniq holat qayta yuborilmaydi) ·
+chiqarilgan / yozish huquqi yo'qolgan guruh tarixga yoziladi va ketma-ket xatodan keyin o'chiriladi · akkaunt uzilsa vazifa pauzaga o'tadi ·
+admin ruxsati bekor qilinsa yangi yuborishlar to'xtaydi · bitta akkauntdan bir vaqtda bitta yuborish jarayoni.
+
+**Qo'shimchalar (tavsiyalar):** bir nechta vazifa · 📑 shablonlar · 🧪 sinov (faqat bitta guruhga) · bugungi hisobot (statistika) ·
+vazifa nomi · avtomatik tiklash · 🕘 adminlar tarixi (kim yaratdi/o'zgartirdi/to'xtatdi) · 📄 tarixni CSV fayl qilish ·
+sikl tugaganda egasiga hisobot.
+
+**Cheklovlar (halol):** akkaunt xabarida inline tugma bo'lmaydi (forward qilingan postdagi URL tugmalar matn tagiga havola qilib qo'shiladi);
+rasm/video 20 MB gacha, izoh 1024 belgigacha; Render diskisiz bo'lsa rasm/video fayli qayta ishga tushganda botdan qayta yuklanadi.
+Haqiqiy Telegram akkaunti bilan sandbox'da sinalmagan: yuborish qatlami soxta Telethon klienti bilan sinalgan (`tests/test_auto_message.py`).
+Birinchi ishga tushirishda avval 🧪 Sinov tugmasi bilan bitta guruhda tekshirib ko'ring.
+
+Fayllar: `auto_message.py` (mantiq), `auto_message_db.py` (4 ta jadval + shablon va tarix jadvallari; migratsiya `init()` da),
+`auto_message_scheduler.py` (jadval), `auto_message_sender.py` (yuborish), `auto_message_ui.py` (tugmalar).
+Mavjud V17 bazasi o'chirilmaydi: yangi jadvallar `CREATE TABLE IF NOT EXISTS` bilan qo'shiladi.
