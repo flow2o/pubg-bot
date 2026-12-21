@@ -12,7 +12,9 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+import activity
 import db
+import perms
 from common import (
     BTN_ADMIN,
     DEFAULT_TEXTS,
@@ -114,17 +116,21 @@ async def safe_edit(cb: CallbackQuery, text: str, markup=None) -> None:
 
 # ---------- rollarni o'zgartirish (panel va buyruqlar uchun umumiy) ----------
 
-def set_host_role(uid: int):
+def set_host_role(uid: int, actor: int = 0):
     if is_admin(uid):
         return False, "Bu foydalanuvchi allaqachon admin."
     db.set_role(uid, "host")
+    perms.audit(actor, "host_grant", "user", uid)
+    activity.log(uid, "host_role", "Host ruxsati berildi")
     return True, f"{uid} host qilindi."
 
 
-def unset_host_role(uid: int):
+def unset_host_role(uid: int, actor: int = 0):
     if db.get_role(uid) != "host":
         return False, "Bu foydalanuvchi host emas."
     db.set_role(uid, "user")
+    perms.audit(actor, "host_revoke", "user", uid)
+    activity.log(uid, "host_role", "Host ruxsati olindi")
     return True, f"{uid} hostlikdan olindi."
 
 
@@ -132,6 +138,7 @@ def set_admin_role(actor: int, uid: int):
     if not is_super(actor):
         return False, "Admin qo'shish faqat bosh admin uchun."
     db.set_role(uid, "admin")
+    perms.audit(actor, "admin_add", "user", uid)
     return True, f"{uid} admin qilindi."
 
 
@@ -143,14 +150,20 @@ def unset_admin_role(actor: int, uid: int):
     if db.get_role(uid) != "admin":
         return False, "Bu foydalanuvchi admin emas."
     db.set_role(uid, "user")
+    perms.audit(actor, "admin_remove", "user", uid)
     return True, f"{uid} adminlikdan olindi."
 
 
 # ---------- ko'rinishlar ----------
 
 def panel_view():
+    """Yangi admin panel (admin_ui.panel_view). Eski panel: legacy_view()."""
+    import admin_ui
+    return admin_ui.panel_view()
+
+
+def legacy_view():
     items = [
-        ("📢 AVTO XABAR", "am:menu"),
         ("Statistika", "adm:stats"),
         ("Hostlar", "adm:hosts"),
         ("Adminlar", "adm:admins"),
@@ -167,13 +180,9 @@ def panel_view():
         ("⏱ Render soati", "ax:hours"),
     ]
     items = [(t, d, "primary") for t, d in items]
-    if db.get_text("paused", "0") == "1":
-        items.append(("▶️ Botni yoqish", "adm:pause", "success"))
-    else:
-        items.append(("⏸ Botni vaqtincha to'xtatish", "adm:pause", "danger"))
     import uptime
-    return (f"<b>Admin panel</b>\n⏱ Render: <b>{uptime.used_hours():.1f}</b> / {uptime.LIMIT_HOURS:.0f} soat",
-            build(items, width=2, back=None))
+    return (f"<b>🗂 Eski panel</b> (v17 funksiyalari saqlangan)\n⏱ Render: <b>{uptime.used_hours():.1f}</b> / {uptime.LIMIT_HOURS:.0f} soat",
+            build(items, width=2, back="adm:menu"))
 
 
 def _bar(n: int, mx: int, width: int = 12) -> str:
@@ -350,12 +359,12 @@ async def _cmd_role(message: Message, command: CommandObject, bot: Bot, fn, noti
 
 @router.message(Command("addhost"))
 async def cmd_addhost(message: Message, command: CommandObject, bot: Bot):
-    await _cmd_role(message, command, bot, set_host_role, "Siz host qilib qo'shildingiz.\n\n⚙️ Boshlashdan oldin <b>Sozlamalar</b> bo'limidan kerakli sozlamalarni o'zgartiring: zaddeshka vaqti, parol, host lichkasi (kik), ogohlantirish va kartalar.")
+    await _cmd_role(message, command, bot, lambda u: set_host_role(u, message.from_user.id), "Siz host qilib qo'shildingiz.\n\n⚙️ Boshlashdan oldin <b>Sozlamalar</b> bo'limidan kerakli sozlamalarni o'zgartiring: zaddeshka vaqti, parol, host lichkasi (kik), ogohlantirish va kartalar.")
 
 
 @router.message(Command("delhost"))
 async def cmd_delhost(message: Message, command: CommandObject, bot: Bot):
-    await _cmd_role(message, command, bot, unset_host_role)
+    await _cmd_role(message, command, bot, lambda u: unset_host_role(u, message.from_user.id))
 
 
 @router.message(Command("addadmin"))
@@ -410,6 +419,8 @@ async def adm_callback(cb: CallbackQuery, state: FSMContext, bot: Bot):
         db.set_text("paused", "1" if on else "0")
         toast = "Bot to'xtatildi: hostlarga ta'mirda deb ko'rsatiladi" if on else "Bot yoqildi"
         view = panel_view()
+    elif act == "legacy":
+        view = legacy_view()
     elif act == "stats":
         view = stats_view()
     elif act == "ocr":
@@ -449,7 +460,7 @@ async def adm_callback(cb: CallbackQuery, state: FSMContext, bot: Bot):
         who = escape(label(u)) if u else arg
         view = confirm_view(f"{who} hostlikdan olib tashlansinmi?", f"adm:hdelok:{arg}", "adm:hosts")
     elif act == "hdelok" and arg.lstrip("-").isdigit():
-        toast = unset_host_role(int(arg))[1]
+        toast = unset_host_role(int(arg), uid)[1]
         view = hosts_view()
 
     elif act == "adel" and arg.lstrip("-").isdigit():
@@ -546,7 +557,7 @@ async def in_host(message: Message, state: FSMContext, bot: Bot):
         await message.answer("Topilmadi. ID raqamini yuboring (yoki botga /start bosgan @username).")
         return
     await state.clear()
-    ok, msg = set_host_role(uid)
+    ok, msg = set_host_role(uid, message.from_user.id)
     await message.answer(msg)
     if ok and not await notify(bot, uid, "Siz host qilib qo'shildingiz.\n\n⚙️ Boshlashdan oldin <b>Sozlamalar</b> bo'limidan kerakli sozlamalarni o'zgartiring: zaddeshka vaqti, parol, host lichkasi (kik), ogohlantirish va kartalar."):
         await message.answer("Eslatma: u botga hali /start bosmagan, xabar yetmadi.")
@@ -642,6 +653,13 @@ async def do_broadcast(bot: Bot, admin_id: int, msg_id: int, audience: str) -> N
                 failed += 1
                 break
         await asyncio.sleep(0.05)  # Telegram limiti: sekundiga ~20-30 xabar
+    try:
+        db.conn.execute("INSERT INTO announcements(admin_id, audience, preview, sent, failed) VALUES(?, ?, ?, ?, ?)",
+                        (admin_id, audience, f"xabar #{msg_id}", ok, failed + blocked))
+        db.conn.commit()
+        perms.audit(admin_id, "broadcast", "audience", audience, f"yuborildi {ok}")
+    except Exception:
+        logging.exception("e'lon tarixini yozib bo'lmadi")
     try:
         await bot.send_message(
             admin_id,

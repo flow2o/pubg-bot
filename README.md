@@ -1,3 +1,37 @@
+# TOURNAMENT COMMUNITY (PUBG HOST BOT v17 asosida)
+
+> Bu v17.3 (yangi host bot) + Community qatlami. Batafsil hisobot: **YANGILANISHLAR.md**. Quyida tezkor ko'rsatma, pastda esa eski v17 qo'llanmasi (o'zgarmagan).
+
+## Tezkor ishga tushirish
+1. `pip install -r requirements.txt` (testlar uchun: `pip install pytest`)
+2. `.env.example` → `.env`: **BOT_TOKEN**, **ADMIN_IDS** (bosh admin ID), **SESSION_KEY** (majburiy tavsiya, pastga qarang), ixtiyoriy API_ID/API_HASH.
+3. `python bot.py` (eski entrypoint o'zgarmagan; Docker: `CMD ["python", "bot.py"]`, Render: `render.yaml`).
+4. Birinchi ishga tushishda baza **avtomatik migratsiya** qilinadi; avval `DATA_DIR/backups/bot-pre-migration-v1-*.db` zaxira nusxasi olinadi. Eski `bot.db` ni o'chirmang, shunchaki qo'ying.
+5. Testlar: `python -m pytest -q` yoki `python tests/run_all.py`.
+
+## Muhit o'zgaruvchilari
+| Nomi | Majburiy | Izoh |
+|---|---|---|
+| BOT_TOKEN | ha | BotFather tokeni |
+| ADMIN_IDS | ha | Bosh adminlar Telegram ID (vergul bilan). Huquq faqat ID bo'yicha, username bo'yicha emas |
+| SESSION_KEY | **tavsiya (Render uchun shart)** | Fernet kaliti: telefon raqamlari va akkaunt sessiyalari shifrlanadi. Bir marta yarating va o'zgartirmang |
+| TZ_NAME | yo'q | Standart Asia/Tashkent (giveaway haftasi shu zonada) |
+| API_ID, API_HASH | yo'q | Akkaunt ulash (eski funksiya) |
+| DATA_DIR | yo'q | bot.db va zaxiralar papkasi (Docker'da /data) |
+
+**Muhim sozlama:** Render bepul rejasida disk yo'q: `SESSION_KEY` ni Environment bo'limiga qo'ying (kalit yaratish: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`). Aks holda qayta ishga tushganda saqlangan telefon raqamlari o'qilmay qoladi.
+
+## Deploy (Render / Docker)
+1. Render > Web Service > Docker, `render.yaml` dagi o'zgaruvchilarni to'ldiring (BOT_TOKEN, ADMIN_IDS, SESSION_KEY).
+2. Botni **majburiy obuna kanallarida va giveaway kanallarida administrator** qiling (obuna va kanaldan chiqishni tekshirish uchun shart).
+3. Bot endi `chat_member` hodisalarini oladi (`allowed_updates` avtomatik).
+4. Baza zaxirasi: eski Telegramdagi qadalgan zaxira ishlashda davom etadi; yangi jadvallar shu faylga kiradi. Tiklangandan keyin migratsiya o'zi bajariladi.
+
+## Birinchi sozlash (admin)
+Admin panel > **Majburiy obuna** (kanallarni qo'shing) → **Referal** (mukofotlarni ko'ring/o'zgartiring) → **Bot Editor** (matn va tugmalar) → **Scrims & Free Agents** (kanallaringizni qo'shing) → **Adminlar va huquqlar** (kerak bo'lsa telefon ko'rish huquqini bering).
+
+---
+
 # PUBG host boti (3-bosqich)
 
 ## Ishga tushirish
@@ -199,53 +233,3 @@ Cheklovlar (halol):
 tashkilotchi (host), 2 qatorli gradient sarlavha (turnir nomi), Week/Day, 5 ta nik + kill, pastda «MATCH 3/5».
 Shriftlar: `fonts/Anton-Regular.ttf`, `fonts/Montserrat-VF.ttf` (OFL) + rus/xitoy/fransuz uchun zaxira shriftlar. Eski navy dizayn: `style="navy"`.
 Qolipni almashtirish uchun shu nomdagi rasmni (2400×2455) almashtiring; koordinatalar `render_fraggers_poster` ichida.
-
-### v17.4 — AI ko'rish (Gemini) bilan o'qish
-`ai_vision.py`: har screenshot Gemini'ga yuboriladi (rasmlar PARALLEL, bir match ~5–15 soniya) va `result_ocr.Page` ko'rinishida
-qaytadi — parser, preview, tahrir, tasdiqlash o'zgarmagan. Model tartibi: `gemini-3.1-flash-lite` → `gemini-3-flash-preview` → `gemini-2.5-flash`
-(429/503 da qayta urinish, so'ng keyingi model). AI ishlamasa yoki kalit bo'lmasa avtomatik lokal OCR (Tesseract).
-- Sozlash: Render → Environment → `GEMINI_API_KEY` (aistudio.google.com/apikey). Kalit GitHub'ga yozilmaydi. `AI_VISION=0` — o'chirish.
-- Modelga qat'iy qoida: nikni aynan ko'chirish, kill o'qilmasa `null` (hech qachon 0 emas), shubhali qatorlarga `unsure` — bot ularni «shubhali» deb belgilaydi.
-- `/ping` (admin) AI holatini ko'rsatadi. Testlar soxta javoblar bilan (`tests/test_ai_vision.py`); haqiqiy API sandbox'da sinalmagan.
-- Slotlar baribir lobby (jamoalar ro'yxati) rasmidan aniqlanadi.
-
-### v18 — 📢 AVTO XABAR (yangi modul)
-
-**Admin panel → 📢 AVTO XABAR** (yoki `/avto`). Bitta e'lonni (matn / rasm+izoh / video+izoh) tanlangan guruhlarga jadval
-bo'yicha ketma-ket yuboradi: guruhlar orasida N soniya, hamma guruh tugagach M soat kutadi va sikl takrorlanadi
-(interval sikl **tugaganidan** keyin boshlanadi). Xabar host/admin akkauntidan yuboriladi, shuning uchun avval
-Sozlamalar → Akkaunt orqali akkaunt ulangan bo'lishi kerak.
-
-**Menyu:** ➕ Yangi xabar · 📋 Boshqaruv · 👥 Guruhlar · ⏱ Jadval · 📊 Statistika · 📑 Shablonlar · 🕘 Admin tarixi · ⚙️ Sozlamalar.
-
-**Vazifa oqimi:** nom → xabar (formatlash, havola, emoji, spoyler saqlanadi; forward qilsa bo'ladi) → guruhlar (faqat akkaunt yoza
-oladiganlari tanlanadi, 🚫 belgilanganini tanlab bo'lmaydi) → jadval → preview → 🚀 Ishga tushirish.
-
-**Admin hamma narsani o'zi sozlaydi** (har vazifa uchun alohida):
-- ⏱ interval: 30 daq … 24 soat tugmalari yoki o'zi (`2`, `90m`, `1.5 soat`, `1:30`, `1 kun`);
-- ⏳ guruhlar orasidagi kutish («zaddeshka»): 3 … 60 soniya yoki o'zi (`12`, `1m`);
-- 🔁 takrorlash yoki bir marta; 🕐 boshlanish vaqti (`18:30`, `25.12 20:00`); 🏁 tugash sanasi; 🔢 sikllar soni;
-- ⚙️ Sozlamalar: yangi vazifalar uchun standart interval/kutish.
-- Bosh admin xavfsizlik chegaralarini belgilaydi: eng kam kutish (2 s), eng kam interval (5 daq), vazifadagi eng ko'p guruh (50),
-  akkaunt uchun kunlik limit (500), ketma-ket nechta xatodan keyin guruh o'chiriladi (3), kirish huquqi (barcha adminlar yoki ro'yxat).
-
-**Boshqaruv:** ⏸ Pauza · ▶️ Davom ettirish · ⏹ To'xtatish · 🔁 Qayta boshlash (yangi sikl darhol) · 📝 xabarni almashtirish ·
-👥 guruhlarni o'zgartirish (yuborilayotgan vazifada ham) · 🗑 o'chirish (tarix saqlanadi).
-
-**Himoya:** FloodWait (kutadi, uzun bo'lsa shu vaqtgacha to'xtab turadi) · restartdan keyin bazadan tiklanadi, sikl o'rtasidan davom etadi ·
-bir siklda bir guruhga ikki marta yuborilmaydi (yuborishdan oldin bazaga yoziladi, noaniq holat qayta yuborilmaydi) ·
-chiqarilgan / yozish huquqi yo'qolgan guruh tarixga yoziladi va ketma-ket xatodan keyin o'chiriladi · akkaunt uzilsa vazifa pauzaga o'tadi ·
-admin ruxsati bekor qilinsa yangi yuborishlar to'xtaydi · bitta akkauntdan bir vaqtda bitta yuborish jarayoni.
-
-**Qo'shimchalar (tavsiyalar):** bir nechta vazifa · 📑 shablonlar · 🧪 sinov (faqat bitta guruhga) · bugungi hisobot (statistika) ·
-vazifa nomi · avtomatik tiklash · 🕘 adminlar tarixi (kim yaratdi/o'zgartirdi/to'xtatdi) · 📄 tarixni CSV fayl qilish ·
-sikl tugaganda egasiga hisobot.
-
-**Cheklovlar (halol):** akkaunt xabarida inline tugma bo'lmaydi (forward qilingan postdagi URL tugmalar matn tagiga havola qilib qo'shiladi);
-rasm/video 20 MB gacha, izoh 1024 belgigacha; Render diskisiz bo'lsa rasm/video fayli qayta ishga tushganda botdan qayta yuklanadi.
-Haqiqiy Telegram akkaunti bilan sandbox'da sinalmagan: yuborish qatlami soxta Telethon klienti bilan sinalgan (`tests/test_auto_message.py`).
-Birinchi ishga tushirishda avval 🧪 Sinov tugmasi bilan bitta guruhda tekshirib ko'ring.
-
-Fayllar: `auto_message.py` (mantiq), `auto_message_db.py` (4 ta jadval + shablon va tarix jadvallari; migratsiya `init()` da),
-`auto_message_scheduler.py` (jadval), `auto_message_sender.py` (yuborish), `auto_message_ui.py` (tugmalar).
-Mavjud V17 bazasi o'chirilmaydi: yangi jadvallar `CREATE TABLE IF NOT EXISTS` bilan qo'shiladi.

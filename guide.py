@@ -107,10 +107,13 @@ async def lg_cb(cb: CallbackQuery, state: FSMContext):
         await cb.message.edit_text(done)
     except TelegramBadRequest:
         pass
-    import db
-    from common import DEFAULT_TEXTS
-    await cb.message.answer(db.get_text("welcome", DEFAULT_TEXTS["welcome"]), reply_markup=main_kb(uid))
+    import reg_ui
+    import reg
     await cb.answer()
+    await reg_ui.send_start(cb.message, cb.from_user, cb.bot)
+    payload = reg.pop_payload(uid) if reg.allowed(uid) else ""
+    if payload:
+        await reg_ui.open_payload(cb.message, cb.bot, payload)
 
 
 @router.message(Command("lang", "language", "til"))

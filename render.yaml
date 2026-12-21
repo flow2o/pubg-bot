@@ -17,5 +17,3 @@ services:
         sync: false
       - key: API_HASH
         sync: false
-      - key: GEMINI_API_KEY
-        sync: false

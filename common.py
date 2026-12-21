@@ -118,8 +118,20 @@ def is_admin(uid: int) -> bool:
     return is_super(uid) or db.get_role(uid) == "admin"
 
 
+def host_open() -> bool:
+    """FOR HOST hamma ro'yxatdan o'tgan foydalanuvchiga ochiqmi (admin paneldan o'chiriladi). Standart: ha."""
+    import botcfg
+    return botcfg.cfg("host_open", "1") == "1"
+
+
 def is_host(uid: int) -> bool:
-    return is_admin(uid) or db.get_role(uid) == "host"
+    """Host vositalaridan foydalana oladimi: admin, host roli bor yoki (FOR HOST ochiq bo'lsa) ro'yxatdan o'tgan foydalanuvchi."""
+    if is_admin(uid) or db.get_role(uid) == "host":
+        return True
+    if not host_open():
+        return False
+    import reg
+    return reg.allowed(uid) and not reg.is_banned(uid)
 
 
 class HostOnly(Filter):
@@ -213,26 +225,49 @@ def shift_rows(uid: int) -> list[list[KeyboardButton]]:
     return rows
 
 
-def main_kb(uid: int):
+def host_kb(uid: int):
+    """FOR HOST bo'limi (sodda): asosiy 5 ta amal + vaqt tugmalari + qo'llanma. Admin/AI/aloqa asosiy menyuda."""
     rows = []
     if is_host(uid):
-        rows.append([rbtn(BTN_CREATE, "success"), rbtn(BTN_SETTINGS, "primary")])
-        rows.append([rbtn(BTN_SLOTS, "primary"), rbtn(BTN_FIX, "primary")])
-        rows.append([rbtn(BTN_PTS, "success")])
-    pub = [KeyboardButton(text=t) for key, t in PUBLIC_BUTTONS[:2] if db.get_flag(key)]
-    if pub:
-        rows.append(pub)
-    if db.get_flag("btn_contact"):
-        rows.append([KeyboardButton(text=BTN_CONTACT)])
+        rows.append([rbtn(BTN_CREATE, "success"), rbtn(BTN_PTS, "success")])
+        rows.append([rbtn(BTN_SLOTS, "primary"), rbtn(BTN_FIX, "primary"), rbtn(BTN_SETTINGS, "primary")])
+        rows.extend(shift_rows(uid))
+    rows.append([KeyboardButton(text=BTN_GUIDE), KeyboardButton(text=_home_label())])
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+
+
+def _home_label() -> str:
+    import botcfg
+    return botcfg.home_label()
+
+
+def community_kb(uid: int):
+    """Yangi asosiy menyu. Tugma nomi, tartibi va ko'rinishi Bot Editor orqali o'zgaradi (botcfg)."""
+    import botcfg
+    rows = []
+    for row in botcfg.layout():
+        rows.append([rbtn(botcfg.label(k), "success" if k in ("host", "scrims") else "primary") for k in row])
     if ai_available():
         rows.append([rbtn(BTN_AI, "primary")])
     if is_admin(uid):
-        rows.append([KeyboardButton(text=BTN_ADMIN)])
-    if is_host(uid):
-        rows.extend(shift_rows(uid))
-    if not rows:
-        return ReplyKeyboardRemove()
+        rows.append([KeyboardButton(text=BTN_ADMIN)])   # adminga doim ko'rinadi (qulflanib qolmaslik uchun)
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+
+
+def main_kb(uid: int):
+    """Foydalanuvchining joriy bo'limi klaviaturasi: FOR HOST ichida bo'lsa host menyusi, aks holda asosiy menyu.
+
+    Eski kod main_kb(uid) ni oqim tugagach chaqiradi: host o'zi turgan bo'limda qoladi.
+    """
+    row = db.conn.execute("SELECT menu_section FROM users WHERE id=?", (uid,)).fetchone()
+    if row and row["menu_section"] == "host" and is_host(uid):
+        return host_kb(uid)
+    return community_kb(uid)
+
+
+def set_section(uid: int, section: str) -> None:
+    db.conn.execute("UPDATE users SET menu_section=? WHERE id=?", (section, uid))
+    db.conn.commit()
 
 
 def ai_available() -> bool:

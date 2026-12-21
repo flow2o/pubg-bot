@@ -132,6 +132,9 @@ def init() -> None:
         if col not in pcols:
             conn.execute(f"ALTER TABLE posts ADD COLUMN {col} {ddl}")
     conn.commit()
+    # TOURNAMENT COMMUNITY: versiyalangan migratsiyalar (avval zaxira nusxa olinadi)
+    import migrations
+    migrations.run(conn, DATA_DIR / "backups")
 
 
 # ---------- foydalanuvchilar ----------
@@ -156,6 +159,16 @@ def get_role(uid: int) -> str:
 def set_role(uid: int, role: str) -> None:
     conn.execute("INSERT OR IGNORE INTO users(id) VALUES(?)", (uid,))
     conn.execute("UPDATE users SET role=? WHERE id=?", (role, uid))
+    try:  # user_roles / admin_users migratsiyadan keyin mavjud
+        conn.execute("DELETE FROM user_roles WHERE user_id=? AND role IN ('host','admin')", (uid,))
+        if role in ("host", "admin"):
+            conn.execute("INSERT OR IGNORE INTO user_roles(user_id, role) VALUES(?, ?)", (uid, role))
+        if role == "admin":
+            conn.execute("INSERT OR IGNORE INTO admin_users(user_id) VALUES(?)", (uid,))
+        else:
+            conn.execute("DELETE FROM admin_users WHERE user_id=?", (uid,))
+    except sqlite3.OperationalError:
+        pass
     conn.commit()
 
 
@@ -424,8 +437,16 @@ def add_required(chat_id: int, title: str, url: str, kind: str) -> None:
     conn.commit()
 
 
-def list_required():
+def list_required(only_active: bool = True):
+    """Majburiy obuna chatlari. only_active=False: vaqtincha o'chirilganlari ham (admin ko'rinishi uchun)."""
+    if only_active:
+        return conn.execute("SELECT * FROM required_chats WHERE active=1 ORDER BY id").fetchall()
     return conn.execute("SELECT * FROM required_chats ORDER BY id").fetchall()
+
+
+def set_required_active(rid: int, on: bool) -> None:
+    conn.execute("UPDATE required_chats SET active=? WHERE id=?", (1 if on else 0, rid))
+    conn.commit()
 
 
 def get_required(rid: int):

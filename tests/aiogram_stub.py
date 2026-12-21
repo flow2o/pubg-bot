@@ -5,29 +5,7 @@ import types
 from unittest.mock import MagicMock
 
 
-def _aiohttp_stub():
-    try:
-        import aiohttp  # noqa: F401
-        return
-    except ImportError:
-        pass
-
-    class _Sess:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-    m = types.ModuleType("aiohttp")
-    m.ClientSession = lambda *a, **k: _Sess()
-    m.ClientTimeout = lambda *a, **k: None
-    m.ClientError = type("ClientError", (Exception,), {})
-    sys.modules["aiohttp"] = m
-
-
 def install():
-    _aiohttp_stub()
     try:
         import aiogram  # noqa: F401
         return False
@@ -88,11 +66,11 @@ def install():
                                   "Message", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "CopyTextButton",
                                   "BufferedInputFile", "InputMediaPhoto", "BotCommand", "FSInputFile", "User", "Chat",
                                   "BotCommandScopeChat", "BotCommandScopeDefault", "ChatMemberUpdated", "InlineQuery", "InlineQueryResultArticle",
-                                  "InputTextMessageContent", "ReplyKeyboardMarkup", "WebAppInfo", "Update")}
+                                  "InputTextMessageContent", "ReplyKeyboardMarkup", "WebAppInfo", "Update", "LinkPreviewOptions")}
     mod("aiogram", BaseMiddleware=object, F=MagicMock(), Router=Router, Bot=_Obj, Dispatcher=_Obj)
     mod("aiogram.types", **types_ns)
     mod("aiogram.filters", StateFilter=lambda *a, **k: None, Filter=Filter, Command=lambda *a, **k: None,
-        CommandStart=lambda *a, **k: None, ChatMemberUpdatedFilter=lambda *a, **k: None)
+        CommandStart=lambda *a, **k: None, CommandObject=_Obj, ChatMemberUpdatedFilter=lambda *a, **k: None)
     mod("aiogram.exceptions", TelegramBadRequest=BadReq, TelegramForbiddenError=BadReq, TelegramAPIError=BadReq,
         TelegramRetryAfter=BadReq, TelegramNetworkError=BadReq)
     mod("aiogram.fsm"); mod("aiogram.fsm.context", FSMContext=_Obj); mod("aiogram.fsm.state", State=State, StatesGroup=StatesGroup)

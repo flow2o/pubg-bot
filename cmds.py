@@ -27,7 +27,7 @@ router = Router()
 # «/» menyusi (rol bo'yicha)
 # ---------------------------------------------------------------------------------------------
 
-PUBLIC = [("start", "Boshlash"), ("lang", "Tilni tanlash"), ("profil", "Mening profilim"),
+PUBLIC = [("start", "Boshlash"), ("menu", "Asosiy menyu"), ("lang", "Tilni tanlash"), ("profil", "Mening profilim"),
           ("cancel", "Joriy amalni bekor qilish"), ("dizayn", "Dizaynlar"), ("id", "Mening ID raqamim")]
 HOST = [("turnirlar", "Mening turnirlarim"), ("natija", "Oxirgi turnir: Overall"), ("fraggers", "Oxirgi turnir: Top 5 fragger"),
         ("match", "Matchni qayta hisoblash"), ("screenshot", "Screenshot orqali rez va fraggers"),
@@ -36,7 +36,7 @@ ADMIN = [("stats", "Statistika"), ("broadcast", "Xabar yuborish"), ("ban", "Blok
          ("pro", "PRO ruxsatlari"), ("logs", "Xatolar tarixi"), ("ping", "Bot tezligi"), ("tugma", "Tugmalarni tahrirlash"),
          ("backup", "Zaxira nusxa"), ("version", "Versiya"), ("hosts", "Hostlar ro'yxati"), ("addhost", "Host qo'shish"),
          ("delhost", "Host o'chirish"), ("addadmin", "Admin qo'shish"), ("deladmin", "Admin o'chirish"),
-         ("settext", "Matnni o'zgartirish"), ("avto", "AVTO XABAR")]
+         ("settext", "Matnni o'zgartirish")]
 
 
 def _cmds(rows):
@@ -54,8 +54,8 @@ def commands_for(uid: int):
 
 async def set_menus(bot: Bot) -> None:
     """Hamma uchun ommaviy ro'yxat; host/adminlarga o'z chatlari doirasida kengaytirilgani."""
-    try:
-        await bot.set_my_commands(_cmds(PUBLIC), scope=BotCommandScopeDefault())
+    try:   # FOR HOST hamma uchun ochiq bo'lsa, host buyruqlari ham umumiy ro'yxatda
+        await bot.set_my_commands(_cmds(PUBLIC + (HOST if common.host_open() else [])), scope=BotCommandScopeDefault())
     except Exception:
         logging.exception("set_my_commands(default)")
     ids = set(ADMIN_IDS)
@@ -88,16 +88,19 @@ async def menu_loop(bot: Bot) -> None:
 # ---------------------------------------------------------------------------------------------
 
 def banned() -> set[int]:
-    raw = db.get_text("banned_users", "")
-    return {int(x) for x in raw.split(",") if x.strip().lstrip("-").isdigit()}
+    """Bloklanganlar (users.banned). Eski /ban ro'yxati migratsiya bilan shu yerga ko'chirilgan."""
+    return {r[0] for r in db.conn.execute("SELECT id FROM users WHERE banned=1")}
 
 
-def _set_banned(ids: set[int]) -> None:
-    db.set_text("banned_users", ",".join(str(i) for i in sorted(ids)))
+def _ban(uid: int, on: bool, reason: str = "/ban") -> None:
+    import reg
+    db.conn.execute("INSERT OR IGNORE INTO users(id) VALUES(?)", (uid,))
+    db.conn.commit()
+    reg.set_banned(uid, on, reason if on else "")
 
 
 async def ban_guard(handler, event, data):
-    """Bloklangan foydalanuvchi hech narsa qila olmaydi (adminlardan tashqari)."""
+    """Bloklangan foydalanuvchi hech narsa qila olmaydi (adminlardan tashqari). Asosiy to'siq: reg_ui.RegistrationMiddleware."""
     u = getattr(event, "from_user", None)
     if u and u.id in banned() and not is_admin(u.id):
         return None
@@ -121,16 +124,16 @@ async def c_cancel(message: Message, state: FSMContext):
 
 @router.message(Command("profil", "profile"))
 async def c_profile(message: Message):
-    u = message.from_user
-    role = "admin" if is_admin(u.id) else "host" if is_host(u.id) else "foydalanuvchi"
-    lines = [f"👤 <b>{escape(u.full_name or '')}</b>", f"🆔 <code>{u.id}</code>", f"🎭 Rol: <b>{role}</b>",
-             f"🌐 Til: <b>{escape(str(i18n.lang_of(u.id)))}</b>"]
-    if is_host(u.id):
-        import pts
-        ts = ptsdb.list_tournaments(u.id, 100)
-        lines.append(f"🏆 Turnirlar: <b>{len(ts)}</b> · matchlar: <b>{sum(t['matches'] for t in ts)}</b>")
-        lines.append(f"🎨 Dizayn: <b>{pts.design_of(u.id)}</b>")
-    await message.answer("\n".join(lines))
+    """Profil: menyudagi 👤 PROFIL bilan bir xil (bitta joyda)."""
+    import menu_ui
+    await message.answer(menu_ui.profile_text(message.from_user.id), reply_markup=menu_ui.profile_kb())
+
+
+@router.message(Command("menu"))
+async def c_menu(message: Message, state: FSMContext):
+    await state.clear()
+    common.set_section(message.from_user.id, "main")
+    await message.answer("🏠 Asosiy menyu", reply_markup=common.community_kb(message.from_user.id))
 
 
 @router.message(Command("dizayn", "design"))
@@ -248,9 +251,9 @@ async def c_ban(message: Message):
     if is_admin(uid):
         await message.answer("Adminni bloklab bo'lmaydi.")
         return
-    b = banned()
-    b.add(uid)
-    _set_banned(b)
+    _ban(uid, True)
+    import perms
+    perms.audit(message.from_user.id, "ban", "user", uid, "/ban")
     await message.answer(f"🚫 <code>{uid}</code> bloklandi.")
 
 
@@ -262,9 +265,9 @@ async def c_unban(message: Message):
         await message.answer("Bloklanganlar: " + (", ".join(f"<code>{i}</code>" for i in sorted(b)) or "yo'q") +
                              "\nFoydalanish: <code>/unban 123456789</code>")
         return
-    b = banned()
-    b.discard(uid)
-    _set_banned(b)
+    _ban(uid, False)
+    import perms
+    perms.audit(message.from_user.id, "unban", "user", uid, "/unban")
     await message.answer(f"✅ <code>{uid}</code> blokdan chiqarildi.")
 
 
@@ -299,9 +302,7 @@ async def c_ping(message: Message):
     sent = await message.answer("🏓 ...")
     rt = (time.perf_counter() - t0) * 1000
     try:
-        import ai_vision
-        ai = "yoqilgan (" + ", ".join(ai_vision.models()[:1]) + ")" if ai_vision.available() else "o'chiq (kalit yo'q) — lokal OCR"
-        await sent.edit_text(f"🏓 Pong\nTelegram → bot: <b>{max(lag, 0):.0f} ms</b>\nBot → Telegram (yuborish): <b>{rt:.0f} ms</b>\n🤖 AI ko'rish: <b>{ai}</b>")
+        await sent.edit_text(f"🏓 Pong\nTelegram → bot: <b>{max(lag, 0):.0f} ms</b>\nBot → Telegram (yuborish): <b>{rt:.0f} ms</b>")
     except Exception:
         pass
 

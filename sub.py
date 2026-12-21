@@ -146,6 +146,11 @@ class SubscriptionMiddleware(BaseMiddleware):
         except Exception:
             logging.exception("obunani tekshirishda xato")
             return await handler(event, data)  # xato bo'lsa, foydalanuvchini to'smaymiz
+        try:   # referal nazorati: kanaldan chiqqan bo'lsa bekor, to'liq obunada tasdiq/tiklash
+            import referral
+            referral.on_sub_result(user.id, [r["title"] for r in missing])
+        except Exception:
+            logging.exception("referal holatini yangilab bo'lmadi")
         if not missing:
             return await handler(event, data)
 
@@ -176,9 +181,13 @@ async def sub_check(cb: CallbackQuery, bot: Bot):
     except TelegramBadRequest:
         pass
     db.upsert_user(uid, cb.from_user.username, cb.from_user.full_name)
-    await cb.message.answer(
-        db.get_text("welcome", DEFAULT_TEXTS["welcome"]), reply_markup=main_kb(uid)
-    )
+    try:
+        import referral
+        referral.on_sub_result(uid, [])
+    except Exception:
+        logging.exception("referal holatini yangilab bo'lmadi")
+    import botcfg
+    await botcfg.send(cb.message, "welcome", reply_markup=main_kb(uid), name=cb.from_user.first_name or "do'st")
 
 
 @router.message(Command("id"))
@@ -205,20 +214,21 @@ async def bot_is_admin(bot: Bot, chat_id: int):
 
 
 async def req_view(bot: Bot | None = None, check: bool = False):
-    rows = db.list_required()
+    rows = db.list_required(only_active=False)
     lines = []
     for r in rows:
-        mark = ""
+        mark = "" if r["active"] else "⏸ "
         if check and bot is not None:
             ok, _ = await bot_is_admin(bot, r["chat_id"])
-            mark = _ago_ok(ok) + " "
+            mark += _ago_ok(ok) + " "
         lines.append(f"{mark}{escape(r['title'])} <code>{r['chat_id']}</code>")
     text = (
         f"<b>Majburiy obuna</b> ({len(rows)})\n\n"
         + ("\n".join(lines) if lines else "Hozircha ulangan kanal/guruh yo'q.")
-        + "\n\nO'chirish uchun nomi ustiga bosing."
+        + "\n\n⏸ — vaqtincha faolsizlantirilgan (tekshirilmaydi). 🗑 o'chirish, ⏯ faol/nofaol."
     )
-    kb = [[ibtn(f"🗑 {r['title']}", callback_data=f"rq:del:{r['id']}")] for r in rows[:30]]
+    kb = [[ibtn(f"🗑 {r['title']}", callback_data=f"rq:del:{r['id']}"),
+           ibtn("⏯ Yoqish" if not r["active"] else "⏯ O'chirib turish", callback_data=f"rq:tog:{r['id']}")] for r in rows[:30]]
     kb.append([ibtn("➕ Kanal/guruh ulash", "success", callback_data="rq:add")])
     kb.append([
         ibtn("🔄 Holatni tekshirish", "primary", callback_data="rq:test"),
@@ -263,9 +273,19 @@ async def rq_callback(cb: CallbackQuery, state: FSMContext, bot: Bot):
             ibtn("Ha", "danger", callback_data=f"rq:delok:{arg}"),
             ibtn("Yo'q", callback_data="rq:menu"),
         ]]))
+    elif act == "tog" and arg.isdigit():
+        r = db.get_required(int(arg))
+        if r:
+            db.set_required_active(int(arg), not r["active"])
+            _ok_cache.clear()
+            _on_required_changed(cb.from_user.id, "toggle", r["title"])
+        toast = "Holat o'zgardi"
+        view = await req_view()
     elif act == "delok" and arg.isdigit():
+        r = db.get_required(int(arg))
         db.del_required(int(arg))
         _ok_cache.clear()
+        _on_required_changed(cb.from_user.id, "delete", r["title"] if r else arg)
         toast = "O'chirildi"
         view = await req_view()
     else:
@@ -361,9 +381,21 @@ async def rq_got_link(message: Message, state: FSMContext):
     await _save(message, state, d["chat_id"], d["title"], link, d["kind"])
 
 
+def _on_required_changed(actor: int, what: str, title: str) -> None:
+    """Majburiy kanallar o'zgardi: referal yozuvlari o'chirilmaydi, qayta tekshiruvga belgilanadi; audit logga yoziladi."""
+    try:
+        import perms
+        import referral
+        n = referral.on_required_changed()
+        perms.audit(actor, "required_" + what, "channel", title, f"{n} referal qayta tekshiruvga")
+    except Exception:
+        logging.exception("majburiy kanal o'zgarishini qayd etib bo'lmadi")
+
+
 async def _save(message: Message, state: FSMContext, chat_id: int, title, url: str, kind: str) -> None:
     title = title or str(chat_id)
     db.add_required(chat_id, title, url, kind)
+    _on_required_changed(message.from_user.id, "add", title)
     _ok_cache.clear()
     _warned.discard(chat_id)
     await state.clear()

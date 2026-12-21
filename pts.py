@@ -17,6 +17,7 @@ from aiogram.types import (BufferedInputFile, CallbackQuery, InlineKeyboardMarku
 
 import db
 import ptscalc
+import activity
 import ptsdb
 import ptsrender
 from common import (BTN_BACK, BTN_PTS, BTN_PTS_CALC, BTN_PTS_DESIGN, BTN_PTS_DL, BTN_PTS_REG, BTN_PTS_TOP, NOT_SPECIAL, REGLAMENT_URL,
@@ -828,6 +829,7 @@ async def dispatch(cb: CallbackQuery, state: FSMContext, uid: int, act: str, a: 
         if not d or not d["pend"]:
             return STALE
         tid = ptsdb.create_tournament(uid, d["title"], d["pend"])
+        activity.log(uid, "tournament", d["title"], str(tid))
         await state.clear()
         await show(cb, "✅ Turnir ochildi!\n\n<b>Bu qanday turnir?</b>\nNechta o'yin (carta) bo'ladi? "
                    "Rasm tagida «1/4» ko'rinishida yoziladi, «Rezni yuklab olish» ham shunga qarab chiqadi.",
@@ -1265,6 +1267,7 @@ async def confirm_actions(cb, state, uid, act, a):
             return "Aniqlanmagan yoki takror jamoa bor. Tahrirlang."
         entries = [(r[0], i + 1, int(r[1])) for i, r in enumerate(rows)]
         ptsdb.save_match(t["id"], d["mnum"], entries, d.get("replace"))
+        activity.log(t["user_id"], "pts", f"{t['title']} · match {d['mnum']}", str(t["id"]))
         if d.get("players"):
             by = {x["id"]: x["slot"] for x in ptsdb.teams(t["id"])}
             ptsdb.set_players(t["id"], d["mnum"], [

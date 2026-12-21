@@ -12,7 +12,7 @@ from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command, CommandStart, StateFilter
+from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.types import Chat, ErrorEvent
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -24,12 +24,20 @@ from aiogram.types import (
     Message,
 )
 
+import activity
+import adm_common
 import admin
+import admin_ui    # noqa: F401  (yangi admin panel: handlerlar adm_common.router ga ulanadi)
+import admin_ui2   # noqa: F401
 import adminx
-import auto_message_db
-import auto_message_scheduler
-import auto_message_ui
+import botcfg
+import botinfo
+import giveaway_ui
 import guide
+import menu_ui
+import notifier
+import referral_ui
+import reg_ui
 import i18n
 import ai
 import backup
@@ -276,6 +284,7 @@ async def finalize(target: Message, bot: Bot, state: FSMContext, uid: int,
         uid, maps[idx], lobby_id, card=idx + 1, html=html_text, start=start,
         sent_ts=sent_ts, chat_id=sent.chat.id, msg_id=sent.message_id,
     )
+    activity.log(uid, "host_post", f"{maps[idx]} · {idx + 1}-karta", str(post_id))
     # akkaunt ulangan va avto yuborish yoqilgan bo'lsa (xabar raqamlari tuzatish uchun saqlanadi)
     userbot.schedule_send(bot, uid, html_text, post_id)
 
@@ -292,16 +301,9 @@ async def finalize(target: Message, bot: Bot, state: FSMContext, uid: int,
 # ---------- /start va oddiy menyu ----------
 
 @router.message(CommandStart())
-async def cmd_start(message: Message, state: FSMContext):
-    await state.clear()
-    u = message.from_user
-    db.upsert_user(u.id, u.username, u.full_name)
-    if not i18n.has_lang(u.id):  # birinchi marta: til tanlash
-        await message.answer(i18n.PICK_TEXT, reply_markup=guide.lang_kb())
-        return
-    await message.answer(
-        db.get_text("welcome", DEFAULT_TEXTS["welcome"]), reply_markup=main_kb(u.id)
-    )
+async def cmd_start(message: Message, state: FSMContext, command: CommandObject, bot: Bot):
+    """/start: til tanlash, telefon raqami orqali ro'yxatdan o'tish, referal (ref_) va giveaway (gw_) havolalari."""
+    await reg_ui.handle_start(message, state, bot, command.args)
 
 
 @router.message(F.text == BTN_CHANNELS)
@@ -579,7 +581,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: v18 (stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: community-2 (v17.3 + community, stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
@@ -624,34 +626,47 @@ async def main():
     token = os.getenv("BOT_TOKEN")
     if not token:
         raise SystemExit("BOT_TOKEN topilmadi. .env faylga yozing.")
-    db.init()
+    db.init()          # eski jadvallar + versiyalangan migratsiyalar (avval zaxira nusxa olinadi)
     ptsdb.init()
-    auto_message_db.init()   # v18: AVTO XABAR jadvallari (mavjud baza o'chirilmaydi)
     for aid in ADMIN_IDS:
         db.set_role(aid, "admin")
+    botcfg.init()      # Bot Editor sozlamalari (matn, tugma nomlari, menyu joylashuvi)
 
     bot = Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    await botinfo.load(bot)   # havolalar uchun bot username
+    if not os.getenv("SESSION_KEY"):
+        # Telefon raqamlari shu kalit bilan shifrlanadi. Diskssiz hostingda fayl kalit qayta ishga tushganda yo'qoladi.
+        logging.warning("SESSION_KEY muhit o'zgaruvchisi berilmagan: telefon raqamlarini shifrlash kaliti vaqtinchalik fayl")
+        for aid in ADMIN_IDS:
+            try:
+                await bot.send_message(aid, "⚠️ <b>SESSION_KEY</b> muhit o'zgaruvchisi berilmagan. Hostingda uni o'rnating, aks holda "
+                                            "qayta ishga tushganda telefon raqamlari o'qilmay qolishi mumkin (README, «Muhim sozlama»).")
+            except Exception:
+                pass
     bot.session.middleware(i18n.TranslateRequests())  # chiquvchi xabarlarni foydalanuvchi tiliga tarjima qiladi
     await backup.auto_restore(bot)  # Render'da baza o'chgan bo'lsa, qadalgan zaxiradan tiklaydi
     dp = Dispatcher(storage=SqliteStorage())  # holat bazada: qayta ishga tushsa ham saqlanadi
     dp.errors.register(on_error)
     # Majburiy obuna: adminlardan tashqari hamma uchun, har qanday handler'dan oldin
-    dp.message.outer_middleware(cmds.ban_guard)
-    dp.callback_query.outer_middleware(cmds.ban_guard)
     dp.callback_query.outer_middleware(StaleCallbackMiddleware())
     dp.message.outer_middleware(i18n.InboundLang())
     dp.callback_query.outer_middleware(i18n.InboundLang())
     dp.message.outer_middleware(PauseMiddleware())
     dp.callback_query.outer_middleware(PauseMiddleware())
+    # Telefon raqami bilan ro'yxatdan o'tish va bloklanganlarni to'sish (server tomonida, obunadan oldin)
+    dp.message.outer_middleware(reg_ui.RegistrationMiddleware())
+    dp.callback_query.outer_middleware(reg_ui.RegistrationMiddleware())
     dp.message.outer_middleware(sub.SubscriptionMiddleware())
     dp.callback_query.outer_middleware(sub.SubscriptionMiddleware())
     # Tartib muhim: avval obuna tekshiruvi, menyu va post oqimi, keyin sozlamalar va admin panel
     dp.include_router(sub.router)
-    dp.include_router(auto_message_ui.router)       # v18: AVTO XABAR (faqat ruxsatli adminlar)
-    dp.include_router(auto_message_ui.deny_router)
+    dp.include_router(reg_ui.router)       # telefon raqami (Contact)
+    dp.include_router(menu_ui.router)      # yangi asosiy menyu: FOR HOST, Profil, PRO, Yordam, Scrims
     dp.include_router(pro.router)  # rasm qabul qilish (PRO holatida) OCR dan oldin
     dp.include_router(cmds.router)  # /profil /cancel /turnirlar ... (rol bo'yicha)
     dp.include_router(router)
+    dp.include_router(referral_ui.router)
+    dp.include_router(giveaway_ui.router)
     dp.include_router(ai.router)
     dp.include_router(pts.router)
     dp.include_router(slots.router)
@@ -662,19 +677,25 @@ async def main():
     dp.include_router(sub.admin_router)
     dp.include_router(backup.router)
     dp.include_router(adminx.router)
+    dp.include_router(adm_common.router)   # yangi admin panel (admin_ui, admin_ui2 handlerlari shu routerda)
     dp.include_router(guide.router)
     web_runner = await keepalive.start()          # Render uxlamasligi uchun (faqat PORT bo'lsa)
     backup_task = asyncio.create_task(backup.loop(bot))
     uptime_task = asyncio.create_task(uptime.loop(bot))
-    auto_task = asyncio.create_task(auto_message_scheduler.loop(bot))   # v18: AVTO XABAR jadvali
+    bg_tasks = [
+        asyncio.create_task(notifier.loop(bot)),            # tizim xabarlari navbati
+        asyncio.create_task(giveaway_ui.loop(bot)),         # konkurslarni avtomatik yakunlash
+        asyncio.create_task(referral_ui.recheck_loop(bot)), # referal obunasini davriy qayta tekshirish
+    ]
     try:
         asyncio.create_task(cmds.menu_loop(bot))  # «/» menyusi: ommaviy / host / admin
-        await dp.start_polling(bot)
+        # chat_member hodisalari (kanaldan chiqish) faqat allowed_updates da so'ralsa keladi
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        for t in bg_tasks:
+            t.cancel()
         backup_task.cancel()
         uptime_task.cancel()
-        auto_task.cancel()
-        await auto_message_scheduler.shutdown()
         uptime.flush()
         try:
             if not backup.is_fresh():

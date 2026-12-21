@@ -1,0 +1,463 @@
+"""Baza migratsiyalari (TOURNAMENT COMMUNITY).
+
+Qoidalar:
+- Eski jadvallar va ma'lumotlar HECH QACHON o'chirilmaydi, faqat yangi jadval/ustun qo'shiladi.
+- Har bir migratsiya `schema_migrations` jadvalida belgilanadi va faqat bir marta bajariladi.
+- Migratsiya bajarilishidan oldin (baza bo'sh bo'lmasa) `backups/` papkasiga to'liq nusxa olinadi.
+- Har bir migratsiya bitta tranzaksiyada: xato bo'lsa hammasi orqaga qaytadi, baza avvalgi holatda qoladi.
+- `db.init()` oxirida avtomatik chaqiriladi (shu jumladan zaxiradan tiklagandan keyin ham).
+"""
+import logging
+import sqlite3
+import time
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+KEEP_BACKUPS = 5
+
+
+# ---------- yordamchilar ----------
+
+@contextmanager
+def tx(conn: sqlite3.Connection):
+    """Atomik blok: BEGIN IMMEDIATE ... COMMIT (xatoda ROLLBACK).
+
+    Ketma-ket (bir vaqtdagi) so'rovlar bir-birining orasiga kirmasligi uchun mukofot/limit
+    amallarida shuni ishlating.
+    """
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.rollback()
+        raise
+    else:
+        conn.commit()
+
+
+def exec_script(conn: sqlite3.Connection, script: str) -> None:
+    """executescript o'rniga: tranzaksiya ichida statement-ma-statement bajaradi."""
+    buf = ""
+    for line in script.splitlines():
+        buf += line + "\n"
+        if sqlite3.complete_statement(buf):
+            stmt = buf.strip()
+            buf = ""
+            if stmt:
+                conn.execute(stmt)
+    if buf.strip():
+        conn.execute(buf)
+
+
+def columns(conn, table: str) -> set[str]:
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def add_column(conn, table: str, col: str, ddl: str) -> None:
+    if col not in columns(conn, table):
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+# ---------- 1-migratsiya: community yadro ----------
+
+M1_SCHEMA = """
+CREATE TABLE IF NOT EXISTS profiles(
+    user_id INTEGER PRIMARY KEY REFERENCES users(id),
+    about TEXT NOT NULL DEFAULT '',
+    last_seen TEXT,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS user_roles(
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    role TEXT NOT NULL,
+    granted_by INTEGER,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(user_id, role)
+);
+CREATE TABLE IF NOT EXISTS user_activity(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    ref TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS i_uact_user ON user_activity(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS i_uact_kind ON user_activity(user_id, kind);
+CREATE TABLE IF NOT EXISTS phone_verifications(
+    user_id INTEGER PRIMARY KEY REFERENCES users(id),
+    phone_enc TEXT NOT NULL,
+    phone_hash TEXT NOT NULL UNIQUE,
+    verified_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    source TEXT NOT NULL DEFAULT 'contact'
+);
+CREATE TABLE IF NOT EXISTS user_permissions(
+    user_id INTEGER NOT NULL,
+    perm TEXT NOT NULL,
+    granted INTEGER NOT NULL DEFAULT 1,
+    set_by INTEGER,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(user_id, perm)
+);
+CREATE TABLE IF NOT EXISTS admin_users(
+    user_id INTEGER PRIMARY KEY,
+    added_by INTEGER,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS admin_audit_logs(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    admin_id INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL DEFAULT '',
+    target_id TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS i_audit_admin ON admin_audit_logs(admin_id, id DESC);
+CREATE INDEX IF NOT EXISTS i_audit_target ON admin_audit_logs(target_type, target_id, id DESC);
+CREATE TABLE IF NOT EXISTS bot_settings(
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_by INTEGER,
+    updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS bot_editor_versions(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL,
+    old_value TEXT,
+    new_value TEXT,
+    editor_id INTEGER,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS i_edv_key ON bot_editor_versions(key, id DESC);
+CREATE TABLE IF NOT EXISTS announcements(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    admin_id INTEGER NOT NULL,
+    audience TEXT NOT NULL DEFAULT 'all',
+    preview TEXT NOT NULL DEFAULT '',
+    sent INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS notifications(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    tries INTEGER NOT NULL DEFAULT 0,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    sent_at TEXT
+);
+CREATE INDEX IF NOT EXISTS i_notif_status ON notifications(status, id);
+CREATE TABLE IF NOT EXISTS host_slots(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    amount INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    source TEXT NOT NULL DEFAULT 'admin',
+    source_id INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    granted_by INTEGER,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_by INTEGER,
+    revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS i_slots_user ON host_slots(user_id, status);
+CREATE TABLE IF NOT EXISTS referral_tiers(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    need INTEGER NOT NULL,
+    slots INTEGER NOT NULL DEFAULT 1,
+    title TEXT NOT NULL,
+    conditions TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS referral_rewards(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    tier_id INTEGER,
+    title TEXT NOT NULL,
+    slots INTEGER NOT NULL DEFAULT 0,
+    referral_count INTEGER NOT NULL DEFAULT 0,
+    granted_by INTEGER,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS i_rrew_user ON referral_rewards(user_id);
+CREATE TABLE IF NOT EXISTS referrals(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    referrer_id INTEGER NOT NULL REFERENCES users(id),
+    referred_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+    username TEXT,
+    invited_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reg_status TEXT NOT NULL DEFAULT 'pending',
+    sub_status TEXT NOT NULL DEFAULT 'unknown',
+    status TEXT NOT NULL DEFAULT 'pending',
+    cancel_kind TEXT NOT NULL DEFAULT '',
+    cancel_reason TEXT NOT NULL DEFAULT '',
+    cancelled_at TEXT,
+    restored_at TEXT,
+    reward_id INTEGER REFERENCES referral_rewards(id),
+    recheck_due INTEGER NOT NULL DEFAULT 0,
+    last_checked TEXT,
+    CHECK(referrer_id != referred_id)
+);
+CREATE INDEX IF NOT EXISTS i_ref_referrer ON referrals(referrer_id, status);
+CREATE INDEX IF NOT EXISTS i_ref_recheck ON referrals(recheck_due, last_checked);
+CREATE TABLE IF NOT EXISTS referral_events(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    referral_id INTEGER NOT NULL REFERENCES referrals(id),
+    event TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    actor_id INTEGER,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS i_revt_ref ON referral_events(referral_id, id);
+CREATE TABLE IF NOT EXISTS giveaways(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    prize TEXT NOT NULL,
+    media_type TEXT NOT NULL DEFAULT '',
+    media_file_id TEXT NOT NULL DEFAULT '',
+    publish_chat_id INTEGER,
+    publish_chat_title TEXT NOT NULL DEFAULT '',
+    post_text TEXT NOT NULL DEFAULT '',
+    button_text TEXT NOT NULL DEFAULT '🎁 Qatnashish',
+    winners_count INTEGER NOT NULL DEFAULT 1,
+    ends_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    post_chat_id INTEGER,
+    post_message_id INTEGER,
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TEXT,
+    finished_by INTEGER,
+    stop_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS i_gw_owner ON giveaways(owner_id, id DESC);
+CREATE INDEX IF NOT EXISTS i_gw_status ON giveaways(status, ends_at);
+CREATE TABLE IF NOT EXISTS giveaway_channels(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    giveaway_id INTEGER NOT NULL REFERENCES giveaways(id),
+    chat_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    UNIQUE(giveaway_id, chat_id)
+);
+CREATE TABLE IF NOT EXISTS giveaway_participants(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    giveaway_id INTEGER NOT NULL REFERENCES giveaways(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    username TEXT,
+    joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(giveaway_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS i_gwp_user ON giveaway_participants(user_id, giveaway_id);
+CREATE TABLE IF NOT EXISTS giveaway_winners(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    giveaway_id INTEGER NOT NULL REFERENCES giveaways(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    place INTEGER NOT NULL DEFAULT 1,
+    draw_no INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'active',
+    picked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(giveaway_id, user_id, draw_no)
+);
+CREATE INDEX IF NOT EXISTS i_gww_user ON giveaway_winners(user_id);
+CREATE TABLE IF NOT EXISTS giveaway_events(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    giveaway_id INTEGER NOT NULL REFERENCES giveaways(id),
+    actor_id INTEGER,
+    event TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS i_gwe_gw ON giveaway_events(giveaway_id, id);
+CREATE TABLE IF NOT EXISTS giveaway_complaints(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    giveaway_id INTEGER NOT NULL REFERENCES giveaways(id),
+    user_id INTEGER NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(giveaway_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS community_sections(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    sort INTEGER NOT NULL DEFAULT 0,
+    hidden INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS community_links(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    section_id INTEGER NOT NULL REFERENCES community_sections(id),
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    sort INTEGER NOT NULL DEFAULT 0,
+    hidden INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS i_clink_sec ON community_links(section_id, sort);
+"""
+
+
+def m1_community_core(conn: sqlite3.Connection) -> None:
+    # --- mavjud jadvallarga yangi ustunlar (eski ustunlar o'zgarmaydi) ---
+    for col, ddl in (
+        ("phone_verified", "INTEGER NOT NULL DEFAULT 0"),
+        ("registered_at", "TEXT"),
+        ("legacy", "INTEGER NOT NULL DEFAULT 0"),
+        ("banned", "INTEGER NOT NULL DEFAULT 0"),
+        ("ban_reason", "TEXT NOT NULL DEFAULT ''"),
+        ("menu_section", "TEXT NOT NULL DEFAULT 'main'"),
+    ):
+        add_column(conn, "users", col, ddl)
+    add_column(conn, "required_chats", "active", "INTEGER NOT NULL DEFAULT 1")
+    add_column(conn, "required_chats", "added_by", "INTEGER")
+    add_column(conn, "required_chats", "created", "TEXT")
+
+    exec_script(conn, M1_SCHEMA)
+
+    # --- standart qiymatlar ---
+    if not conn.execute("SELECT 1 FROM referral_tiers LIMIT 1").fetchone():
+        conn.execute(
+            "INSERT INTO referral_tiers(need, slots, title, conditions) VALUES(20, 1, '1 ta HOST SLOT', "
+            "'20 ta haqiqiy referal (majburiy kanallarda qolgan)')"
+        )
+    if not conn.execute("SELECT 1 FROM community_sections LIMIT 1").fetchone():
+        conn.execute("INSERT INTO community_sections(title, sort) VALUES('🌐 Scrims kanallar', 1)")
+        conn.execute("INSERT INTO community_sections(title, sort) VALUES('🔎 Free Agents', 2)")
+
+    # --- eski foydalanuvchilarni saqlab qolish (migratsiya siyosati) ---
+    old = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    if old:
+        # Eski foydalanuvchilar ma'lumotlari (PTS, hostlik, postlar) o'zgarmaydi. Ular "legacy" deb
+        # belgilanadi: telefon raqamini ulashish uchun grace davri (standart 7 kun) beriladi.
+        conn.execute("UPDATE users SET legacy=1, registered_at=joined WHERE registered_at IS NULL")
+        conn.execute("INSERT OR IGNORE INTO profiles(user_id) SELECT id FROM users")
+        conn.execute(
+            "INSERT OR IGNORE INTO user_roles(user_id, role) SELECT id, role FROM users WHERE role IN ('host','admin')"
+        )
+        conn.execute("INSERT OR IGNORE INTO admin_users(user_id) SELECT id FROM users WHERE role='admin'")
+        until = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute(
+            "INSERT OR IGNORE INTO bot_settings(key, value) VALUES('reg_grace_until', ?)", (until,)
+        )
+    conn.execute("UPDATE required_chats SET created=CURRENT_TIMESTAMP WHERE created IS NULL")
+
+
+def m2_unify_bans(conn: sqlite3.Connection) -> None:
+    """v17.2 dagi /ban ro'yxati (texts.banned_users) endi users.banned ustunida: bitta bloklash tizimi."""
+    row = conn.execute("SELECT value FROM texts WHERE key='banned_users'").fetchone()
+    ids = [int(x) for x in (row[0] if row else "").split(",") if x.strip().lstrip("-").isdigit()]
+    for uid in ids:
+        conn.execute("INSERT OR IGNORE INTO users(id) VALUES(?)", (uid,))
+        conn.execute("UPDATE users SET banned=1 WHERE id=?", (uid,))
+        conn.execute("INSERT OR IGNORE INTO profiles(user_id) VALUES(?)", (uid,))
+    if row:
+        conn.execute("DELETE FROM texts WHERE key='banned_users'")
+
+
+MIGRATIONS = [
+    (1, "community_core", m1_community_core),
+    (2, "unify_bans", m2_unify_bans),
+]
+
+
+# ---------- ishga tushirish ----------
+
+def current_version(conn) -> int:
+    try:
+        row = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
+        return row[0] or 0
+    except sqlite3.OperationalError:
+        return 0
+
+
+def applied(conn) -> list[tuple]:
+    try:
+        return conn.execute("SELECT version, name, applied_at FROM schema_migrations ORDER BY version").fetchall()
+    except sqlite3.OperationalError:
+        return []
+
+
+def make_backup(conn, backup_dir: Path, tag: str) -> Path | None:
+    """Joriy bazaning to'liq nusxasi. Bo'sh baza uchun kerak emas."""
+    try:
+        has_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    except sqlite3.OperationalError:
+        return None
+    if not has_users:
+        return None
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    path = backup_dir / f"bot-{tag}-{time.strftime('%Y%m%d-%H%M%S')}.db"
+    dst = sqlite3.connect(path)
+    try:
+        conn.commit()
+        conn.backup(dst)
+    finally:
+        dst.close()
+    old = sorted(backup_dir.glob("bot-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for p in old[KEEP_BACKUPS:]:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    return path
+
+
+def list_backups(backup_dir: Path) -> list[Path]:
+    if not backup_dir.exists():
+        return []
+    return sorted(backup_dir.glob("bot-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def run(conn: sqlite3.Connection, backup_dir: Path | None = None) -> list[int]:
+    """Kutilayotgan migratsiyalarni bajaradi. Bajarilgan versiyalar ro'yxatini qaytaradi."""
+    conn.commit()
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS schema_migrations("
+        "version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"
+    )
+    conn.commit()
+    done = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
+    pending = [m for m in MIGRATIONS if m[0] not in done]
+    if not pending:
+        _fk(conn)
+        return []
+    if backup_dir is not None:
+        try:
+            p = make_backup(conn, backup_dir, f"pre-migration-v{pending[0][0]}")
+            if p:
+                logging.info("migratsiyadan oldin zaxira: %s", p)
+        except Exception:
+            logging.exception("migratsiyadan oldingi zaxira yaratilmadi")
+            raise  # zaxirasiz migratsiya qilmaymiz
+    ran = []
+    for version, name, fn in pending:
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            fn(conn)
+            conn.execute(
+                "INSERT INTO schema_migrations(version, name, applied_at) VALUES(?, ?, ?)",
+                (version, name, utc_now()),
+            )
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            logging.exception("migratsiya %s (%s) bajarilmadi, baza o'zgarmadi", version, name)
+            raise
+        ran.append(version)
+        logging.info("migratsiya bajarildi: %s %s", version, name)
+    _fk(conn)
+    return ran
+
+
+def _fk(conn) -> None:
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys=ON")
