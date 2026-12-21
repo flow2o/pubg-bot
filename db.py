@@ -88,6 +88,12 @@ def init() -> None:
             message TEXT,
             created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS activity(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE TABLE IF NOT EXISTS post_msgs(
             post_id INTEGER NOT NULL,
             chat_id INTEGER NOT NULL,
@@ -459,6 +465,11 @@ def ocr_problems(limit: int = 8):
         "SELECT * FROM ocr_events WHERE kind IN ('none','edited','alt') AND file_id!='' "
         "ORDER BY id DESC LIMIT ?", (limit,)
     ).fetchall()
+
+
+def log_activity(uid: int, kind: str) -> None:
+    conn.execute("INSERT INTO activity(user_id, kind) VALUES(?, ?)", (uid, kind))
+    conn.commit()
 
 
 def log_error(place: str, message: str) -> None:

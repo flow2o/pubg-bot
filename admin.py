@@ -160,13 +160,19 @@ def panel_view():
         ("Majburiy obuna", "rq:menu"),
         ("OCR va xatolar", "adm:ocr"),
         ("AI chat", "ai:menu"),
+        ("👥 Hostlar faoliyati", "ax:act:0"),
+        ("⚠️ Xatolar tarixi", "ax:errs"),
+        ("💾 Zaxira", "ax:backup"),
+        ("⏱ Render soati", "ax:hours"),
     ]
     items = [(t, d, "primary") for t, d in items]
     if db.get_text("paused", "0") == "1":
         items.append(("▶️ Botni yoqish", "adm:pause", "success"))
     else:
         items.append(("⏸ Botni vaqtincha to'xtatish", "adm:pause", "danger"))
-    return "<b>Admin panel</b>", build(items, width=2, back=None)
+    import uptime
+    return (f"<b>Admin panel</b>\n⏱ Render: <b>{uptime.used_hours():.1f}</b> / {uptime.LIMIT_HOURS:.0f} soat",
+            build(items, width=2, back=None))
 
 
 def _bar(n: int, mx: int, width: int = 12) -> str:

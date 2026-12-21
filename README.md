@@ -127,7 +127,7 @@ Hostlar uchun: asosiy menyudagi **📊 Natija hisoblash** tugmasi. Turnir ochish
 
 ### v14
 - Pastki menyu: PTS CALCULATOR, Rezni yuklab olish, Top Fraggers, Dizaynlar; Match N tugmalari, kill 0–30.
-- PRO (beta 20–27 dekabr): rasmlardan avtomatik o'qish (AI ko'rish kerak).
+- (eski) PRO AI-ko'rish bilan edi; v17 da lokal OCR bilan almashtirildi (pastga qarang).
 - Baza Telegramdagi qadalgan zaxiradan avtomatik tiklanadi (Render qayta ishga tushsa ham hostlar/turnirlar saqlanadi).
 - Admin panel: «Botni vaqtincha to'xtatish».
 
@@ -136,3 +136,36 @@ Hostlar uchun: asosiy menyudagi **📊 Natija hisoblash** tugmasi. Turnir ochish
 - Host lichkasi: avtomatik (tugmani bosgan hostning Telegrami) yoki @username.
 - Parol: carta bo'yicha (g1, g2…) yoki doim bir xil.
 - Yangi hostga sozlamalarni o'zgartirish eslatmasi.
+
+### v16
+- Admin: «Zaxira», «Render soati» (oylik 750 soat hisobi), «Hostlar faoliyati», «Xatolar tarixi».
+- Natija: jarima/bonus sabablari jadval tagida, bonus tugmalari +1/+2/+5/+8/+10, bitta qatorni tahrirlash,
+  «Fayl sifatida» (asl sifat), shrift botning o'zida (`fonts/`).
+- Reglament: kanal havolasi va turnir bo'yicha ochkolarni o'zgartirish.
+- Uch til: o'zbek, rus, ingliz (`/lang`). Tarjimalar `i18n_data.py` da; yetishmagan matn o'zbekcha qoladi.
+- Yagona «Qo'llanma» (`guide.py`).
+
+### v17 — «📸 Screenshot orqali rez va fraggers»
+
+Host o'yin screenshotlarini (jamoalar ro'yxati + natija sahifalari, 25 tagacha; **«Fayl» sifatida yuborish tavsiya etiladi**)
+yuboradi → **📊 HISOBLASH** → preview → (✏️ tahrir) → **✅ TASDIQLASH** → Overall Standings va Top 5 Fraggers postlari.
+**Hech qanday AI/Vision API ishlatilmaydi** — hammasi lokal OCR (Tesseract + OpenCV). `ai.py` (chat) o'zgarmagan.
+
+Fayllar: `result_ocr.py` (rasm → bloklar), `result_parser.py` (sahifalarni bitta matchga birlashtirish),
+`result_matcher.py` (nik → slot), `result_service.py` (preview, tekshiruv, tahrir, hisobot), `pro.py` (faqat Telegram),
+`ptsdb.py` (`t_pending`, `t_shots`, atomik `commit_match`), `ptsrender.py` (yangi 2 poster, shrift zaxirasi),
+`ocr_assets/digit_bank.npz` (raqam shablonlari), `tests/` (12 ta qabul testi: `python -m pytest tests`).
+
+Xavfsizlik: tasdiqlashgacha bazaga hech narsa yozilmaydi; pending bazada (restartdan keyin tiklanadi);
+bir xil rasm (SHA256) ikki marta hisoblanmaydi; bir match raqami ikki marta tasdiqlanmaydi;
+tasdiqlangan matchni qayta tahrirlash eski natija/killni to'liq almashtiradi; boshqa hostning turniriga kirib bo'lmaydi.
+
+Cheklovlar (halol):
+- Nik OCR si PUBG ning stilizatsiyalangan shriftida ~50% aniq (D/O, R/K kabi xatolar). Shubhali nik belgilanadi,
+  slot avtomatik faqat ishonchli bo'lsa qo'yiladi; aks holda «❓ Aniqlanmadi — qo'lda tanlang». Tasdiqlangan rosterdan keyin
+  nik tuzatiladi. Top 5 postiga chiqishdan oldin nikni ✏️ orqali tekshiring.
+- Rasm Telegram'da siqilsa (≤1280 px) OCR buzilishi mumkin (testda 2 sahifa to'liq o'qilmadi) — bot ogohlantiradi.
+- Raqam shablonlari (`digit_bank.npz`) berilgan 5 ta screenshotdan qurilgan; 5–9 va ikki xonali killar namunada yo'q edi.
+  Boshqa ko'rinishda xato bo'lsa: `python tests/build_digit_bank.py` bilan qayta quring. Noaniq kill hech qachon 0 deb olinmaydi.
+- Bepul Render CPU sekin: sahifa boshiga 2–6 soniya (log: o'rtacha/maksimal vaqt).
+- Docker: tesseract eng/rus/fra/chi-sim, `fonts-noto-cjk`, OpenCV, rapidfuzz.

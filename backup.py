@@ -72,6 +72,7 @@ def is_fresh() -> bool:
 
 SAVE_MIN_GAP = 300  # soniya: o'zgarish bo'lsa ham zaxirani shundan tez-tez yangilamaydi
 _last_changes = -1
+_last_real = -1
 _last_save = 0.0
 
 
@@ -92,7 +93,9 @@ async def save_pinned(bot: Bot) -> bool:
 
     Shu xabar Telegram'da qoladi, shuning uchun Render'da qayta ishga tushsa ham baza tiklanadi.
     """
-    global _last_changes, _last_save
+    global _last_changes, _last_save, _last_real
+    import uptime
+    uptime.flush()
     path = await asyncio.to_thread(snapshot)
     name = f"bot-{datetime.now(TZ):%Y%m%d-%H%M}.db"
     for aid in ADMIN_IDS:
@@ -114,7 +117,17 @@ async def save_pinned(bot: Bot) -> bool:
                     caption="Avtomatik zaxira (o'zgartirmang, o'chirmang)", disable_notification=True)
                 await bot.pin_chat_message(aid, sent.message_id, disable_notification=True)
             _last_changes = db.conn.total_changes
+            _last_real = _last_changes - uptime.NOISE
             _last_save = time.time()
+            if not m and db.get_text("backup_notified", "") != "1":
+                db.set_text("backup_notified", "1")
+                try:
+                    await bot.send_message(aid, "✅ <b>Doimiy baza yoqildi.</b>\nHostlar, adminlar va turnirlar shu "
+                                                "lichkadagi qadalgan faylga avtomatik saqlanadi va bot qayta ishga "
+                                                "tushsa o'zi tiklanadi. Hech narsa qilish shart emas. "
+                                                "Qadalgan xabarni o'chirmang.")
+                except Exception:
+                    pass
             return True
         except Exception:
             logging.exception("qadalgan zaxirani yozib bo'lmadi: %s", aid)
@@ -138,6 +151,11 @@ async def auto_restore(bot: Bot) -> None:
                 logging.info("baza avtomatik tiklandi: %s", info)
                 import ptsdb
                 ptsdb.init()
+                for a2 in ADMIN_IDS:
+                    try:
+                        await bot.send_message(a2, f"♻️ Bot qayta ishga tushdi va baza avtomatik tiklandi: {info}.")
+                    except Exception:
+                        pass
                 return
         except Exception:
             logging.exception("avtomatik tiklashda xato")
@@ -148,8 +166,9 @@ async def auto_restore(bot: Bot) -> None:
 
 async def loop(bot: Bot) -> None:
     """Fon vazifasi: baza o'zgarganda qadalgan zaxirani yangilaydi; kuniga bir marta alohida nusxa ham yuboradi."""
-    global _last_changes
+    global _last_changes, _last_real
     _last_changes = db.conn.total_changes
+    _last_real = -1
     await asyncio.sleep(30)
     if is_fresh() and os.getenv("PORT"):
         for aid in ADMIN_IDS:
@@ -167,7 +186,10 @@ async def loop(bot: Bot) -> None:
         try:
             if is_fresh():
                 continue
-            if db.conn.total_changes != _last_changes and time.time() - _last_save >= SAVE_MIN_GAP:
+            import uptime
+            real = db.conn.total_changes - uptime.NOISE
+            if (real != _last_real and time.time() - _last_save >= SAVE_MIN_GAP) or \
+                    time.time() - _last_save >= 3 * 3600:
                 await save_pinned(bot)
             if time.time() - last_daily >= BACKUP_HOURS * 3600:
                 last_daily = time.time()

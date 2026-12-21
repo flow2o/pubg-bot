@@ -10,11 +10,16 @@ KILL_POINT = 1
 MAX_SLOT = 25
 
 
-def place_points(place: int) -> int:
-    return PLACE_POINTS[place - 1] if 1 <= place <= len(PLACE_POINTS) else 0
+def place_points(place: int, rules: dict | None = None) -> int:
+    pp = tuple(rules["place"]) if rules and rules.get("place") else PLACE_POINTS
+    return pp[place - 1] if 1 <= place <= len(pp) else 0
 
 
-def standings(teams, results, adjusts):
+def kill_point(rules: dict | None = None) -> int:
+    return int(rules["kill"]) if rules and rules.get("kill") is not None else KILL_POINT
+
+
+def standings(teams, results, adjusts, rules: dict | None = None):
     """teams: [{id, slot, name}], results: [{num, team_id, place, kills}], adjusts: [{team_id, delta}].
 
     Qaytaradi: tartiblangan qatorlar [{pos, id, slot, name, mp, cd, pp, kp, bonus, tt, last}].
@@ -30,8 +35,8 @@ def standings(teams, results, adjusts):
         if row is None:
             continue
         row["mp"] += 1
-        row["pp"] += place_points(r["place"])
-        row["kp"] += r["kills"] * KILL_POINT
+        row["pp"] += place_points(r["place"], rules)
+        row["kp"] += r["kills"] * kill_point(rules)
         if r["place"] == 1:
             row["cd"] += 1
         if r["num"] == last_num:
@@ -49,7 +54,7 @@ def standings(teams, results, adjusts):
     return out
 
 
-def match_rows(teams, entries):
+def match_rows(teams, entries, rules: dict | None = None):
     """Bitta o'yin natijasi: entries [{team_id, place, kills}] -> [{place, slot, name, kills, pts}]."""
     by = {t["id"]: t for t in teams}
     out = []
@@ -59,7 +64,7 @@ def match_rows(teams, entries):
             continue
         out.append({
             "place": e["place"], "slot": t["slot"], "name": t["name"], "kills": e["kills"],
-            "pts": place_points(e["place"]) + e["kills"] * KILL_POINT,
+            "pts": place_points(e["place"], rules) + e["kills"] * kill_point(rules),
         })
     return out
 
@@ -87,3 +92,21 @@ def text_table(title: str, host: str, rows) -> str:
         line += f"{r['tt']:>2}"
         lines.append(line)
     return "\n".join(lines)
+
+
+def rank_fraggers(players, pos_by_slot: dict | None = None, limit: int = 5):
+    """Top Fraggers tartibi.
+
+    players: [(slot, ism, kill)] - barcha tasdiqlangan o'yinlar. O'yinchi = (slot, ism) kombinatsiyasi
+    (bir xil nik boshqa slotda boshqa o'yinchi bo'lishi mumkin; qo'lda kiritilganlar slot=0).
+    Teng kill: jamoasi Overall Standings da yuqoriroq o'rindagi o'yinchi oldinda; u ham teng bo'lsa
+    barqaror tartib (slot, keyin nik).  Qaytaradi: [{name, slot, kills, pos}].
+    """
+    pos_by_slot = pos_by_slot or {}
+    tot: dict[tuple[int, str], int] = {}
+    for slot, name, kills in players:
+        tot[(slot, name)] = tot.get((slot, name), 0) + int(kills)
+    rows = [{"name": n, "slot": s, "kills": k, "pos": pos_by_slot.get(s, 9999)}
+            for (s, n), k in tot.items() if k > 0]
+    rows.sort(key=lambda r: (-r["kills"], r["pos"], r["slot"], r["name"].casefold(), r["name"]))
+    return rows[:limit] if limit else rows

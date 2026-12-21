@@ -19,7 +19,7 @@ import db
 import ptscalc
 import ptsdb
 import ptsrender
-from common import (BTN_BACK, BTN_PTS, BTN_PTS_CALC, BTN_PTS_DESIGN, BTN_PTS_DL, BTN_PTS_TOP, NOT_SPECIAL,
+from common import (BTN_BACK, BTN_PTS, BTN_PTS_CALC, BTN_PTS_DESIGN, BTN_PTS_DL, BTN_PTS_REG, BTN_PTS_TOP, NOT_SPECIAL, REGLAMENT_URL,
                     HostOnly, ibtn, is_admin, rbtn)
 from slotparse import clean_team_name, parse_team_list
 
@@ -58,6 +58,7 @@ class PT(StatesGroup):
     match = State()
     kill_other = State()
     fragger = State()
+    reg = State()
 
 
 # ---------- yordamchilar ----------
@@ -207,10 +208,11 @@ def tour_view(t, note: str = ""):
     nxt = ptsdb.next_match_num(tid)
     return text, K(
         [B(f"▶️ Match {nxt}", f"pt:match:{tid}", "success")],
-        [B("🤖 PRO: rasmdan avtomatik o'qish", f"pr:start:{tid}", "primary")],
+        [B("📸 Screenshot orqali rez va fraggers", f"pr:start:{tid}", "primary")],
         [B("👥 Jamoalar", f"pt:teams:{tid}", "primary"), B("📊 Jadval", f"pt:table:{tid}", "primary")],
         [B("🎁 Bonus/Jarima", f"pt:bonus:{tid}", "primary"), B("✏️ Matchlar", f"pt:mlist:{tid}", "primary")],
-        [B(f"🎮 O'yinlar soni: {t['total']}", f"pt:total:{tid}"), B("🗑 O'chirish", f"pt:del:{tid}", "danger")],
+        [B("📜 Reglament", f"pt:reg:{tid}", "primary"), B(f"🎮 O'yinlar soni: {t['total']}", f"pt:total:{tid}")],
+        [B("🗑 O'chirish", f"pt:del:{tid}", "danger")],
         [B("⬅️ Orqaga", "pt:list")],
     )
 
@@ -256,7 +258,7 @@ def pts_kb() -> ReplyKeyboardMarkup:
         keyboard=[
             [rbtn(BTN_PTS_CALC, "success")],
             [rbtn(BTN_PTS_DL, "primary"), rbtn(BTN_PTS_TOP, "primary")],
-            [rbtn(BTN_PTS_DESIGN, "primary")],
+            [rbtn(BTN_PTS_DESIGN, "primary"), rbtn(BTN_PTS_REG, "primary")],
             [KeyboardButton(text=BTN_BACK)],
         ],
         resize_keyboard=True,
@@ -473,7 +475,7 @@ def pick_view(d: dict, note: str = ""):
     remaining = [t for t in teams if t["id"] not in order]
     place = len(order) + 1
     text = (
-        f"<b>Match {d['mnum']} · Top {place}</b> ({ptscalc.place_points(place)} ochko)\n"
+        f"<b>Match {d['mnum']} · Top {place}</b> ({ptscalc.place_points(place, rules_of(d['tid']))} ochko)\n"
         "Qaysi jamoa? Tugmani bosing yoki slot raqami / nomini yozing."
     )
     if order:
@@ -551,6 +553,49 @@ def confirm_view(d: dict, note: str = ""):
     return text, K(*kb)
 
 
+def rules_of(tid: int) -> dict | None:
+    import json
+    raw = db.get_text(f"reg_{tid}", "")
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        return None
+
+
+def reg_view(t):
+    r = rules_of(t["id"]) or {}
+    places = r.get("place") or list(ptscalc.PLACE_POINTS)
+    kill = ptscalc.kill_point(r)
+    lines = ", ".join(f"Top{i}={p}" for i, p in enumerate(places, 1))
+    text = (f"<b>📜 Reglament · {e(t['title'])}</b>\n\n"
+            f"O'rin ochkolari: {lines}, qolganlari 0\n1 kill = <b>{kill}</b> pts\n"
+            f"{'(standart reglament)' if not r else '(o`zgartirilgan)'}\n\n"
+            "Reglamentlar kanalida: @tournament_reglament")
+    tid = t["id"]
+    return text, K(
+        [B("✏️ Ochkolarni o'zgartirish", f"pt:regedit:{tid}", "primary")],
+        [B("↩️ Standart reglament", f"pt:regreset:{tid}", "success")],
+        [ibtn("📢 Reglamentlar kanali", "primary", url=REGLAMENT_URL)],
+        [B("⬅️ Orqaga", f"pt:open:{tid}")],
+    )
+
+
+def adjust_notes(tid: int) -> list[str]:
+    """Jadval tagiga: «Jarima: TEAM −10 parashyut», «Bonus: TEAM +5»."""
+    pen, bon = [], []
+    for r in reversed(ptsdb.recent_adjusts(tid, 40)):
+        who = (r["name"] or "")[:16]
+        why = r["note"] if r["note"] not in ("bonus", "jarima", "") else ""
+        item = f"{who} {r['delta']:+d}" + (f" {why}" if why else "")
+        (pen if r["delta"] < 0 else bon).append(item)
+    out = []
+    if pen:
+        out.append("Jarima: " + "; ".join(pen))
+    if bon:
+        out.append("Bonus: " + "; ".join(bon))
+    return out
+
+
 def design_of(uid: int) -> int:
     try:
         return int(db.get_text(f"pts_design_{uid}", "1"))
@@ -562,10 +607,10 @@ def table_rows(tid: int, upto: int | None = None, only: int | None = None):
     teams = as_dicts(ptsdb.teams(tid))
     res = as_dicts(ptsdb.all_results(tid))
     if only is not None:
-        return ptscalc.standings(teams, [r for r in res if r["num"] == only], [])
+        return ptscalc.standings(teams, [r for r in res if r["num"] == only], [], rules_of(tid))
     if upto is not None:
         res = [r for r in res if r["num"] <= upto]
-    return ptscalc.standings(teams, res, as_dicts(ptsdb.adjusts(tid)))
+    return ptscalc.standings(teams, res, as_dicts(ptsdb.adjusts(tid)), rules_of(tid))
 
 
 async def send_table(target, uid: int, t, upto: int | None = None, only: int | None = None, kb=None,
@@ -574,6 +619,7 @@ async def send_table(target, uid: int, t, upto: int | None = None, only: int | N
     rows = table_rows(t["id"], upto, only)
     if not rows:
         return False
+    notes = [] if only is not None else adjust_notes(t["id"])
     if only is not None:
         label_ = f"MATCH {only}"
         shown = only
@@ -583,7 +629,13 @@ async def send_table(target, uid: int, t, upto: int | None = None, only: int | N
     cap = f"{e(t['title'])} · {shown}/{t['total']}" if shown <= t["total"] else f"{e(t['title'])} · {shown}"
     if caption_extra:
         cap += "\n" + caption_extra
-    png = await asyncio.to_thread(ptsrender.render_image, t["title"], t["host"], rows, label_, design_of(uid))
+    file_row = [B("📎 Fayl sifatida (asl sifat)", f"pt:file:{t['id']}:{upto or 0}:{only or 0}", "primary")]
+    if kb is None:
+        kb = K(file_row)
+    else:
+        kb.inline_keyboard.insert(0, [btn for btn in file_row])
+    png = await asyncio.to_thread(ptsrender.render_image, t["title"], t["host"], rows, label_, design_of(uid),
+                                  notes)
     if png:
         await target.answer_photo(BufferedInputFile(png, filename="standings.png"), caption=cap, reply_markup=kb)
     else:
@@ -666,7 +718,7 @@ def bonus_teams_view(tid: int):
     return "<b>🎁 Bonus / Jarima</b>\nQaysi jamoa uchun?", K(*kb)
 
 
-def bonus_view(team):
+def bonus_view(team, full: bool = False):
     cur = ptsdb.team_bonus(team["id"])
     tid_ = team["id"]
     text = (
@@ -674,13 +726,19 @@ def bonus_view(team):
         f"Hozirgi bonus/jarima: <b>{cur:+d}</b>\n\n"
         "🟢 yashil = bonus (+), 🔴 qizil = jarima (−). Tugma bosilishi bilan saqlanadi."
     )
-    plus = [B(f"+{n}", f"pt:ba:{tid_}:{n}", "success") for n in range(1, 21)]
-    minus = [B(f"−{n}", f"pt:ba:{tid_}:-{n}", "danger") for n in range(1, 21)]
-    kb = [plus[i:i + 5] for i in range(0, 20, 5)] + [minus[i:i + 5] for i in range(0, 20, 5)]
+    nums = (range(1, 21) if full else (1, 2, 5, 8, 10))
+    plus = [B(f"+{n}", f"pt:ba:{tid_}:{n}", "success") for n in nums]
+    minus = [B(f"−{n}", f"pt:ba:{tid_}:-{n}", "danger") for n in nums]
+    step = 5
+    kb = [plus[i:i + step] for i in range(0, len(plus), step)] + [minus[i:i + step] for i in range(0, len(minus), step)]
     kb += [
         [B("Parashyut −10", f"pt:bq:{tid_}:p", "danger")],
         [B("Samarez −10", f"pt:bq:{tid_}:s", "danger")],
         [B("Samarez ob yurish −5", f"pt:bq:{tid_}:o", "danger")],
+    ]
+    if not full:
+        kb.append([B("➕ Boshqa son (1–20)", f"pt:bm:{tid_}", "primary")])
+    kb += [
         [B("↩️ Oxirgisini bekor qilish", f"pt:bu:{tid_}", "primary")],
         [B("⬅️ Jamoalar", f"pt:bonus:{team['tid']}")],
     ]
@@ -694,7 +752,7 @@ QUICK = {"p": (-10, "parashyut"), "s": (-10, "samarez"), "o": (-5, "samarez ob y
 
 def build_rows(tid: int):
     return ptscalc.standings(
-        as_dicts(ptsdb.teams(tid)), as_dicts(ptsdb.all_results(tid)), as_dicts(ptsdb.adjusts(tid))
+        as_dicts(ptsdb.teams(tid)), as_dicts(ptsdb.all_results(tid)), as_dicts(ptsdb.adjusts(tid)), rules_of(tid)
     )
 
 
@@ -806,9 +864,9 @@ async def dispatch(cb: CallbackQuery, state: FSMContext, uid: int, act: str, a: 
 
     # ----- o'yinlar -----
     if act in ("match", "mt", "mk", "mko", "mback", "mprev", "mfin", "mfinok", "mcancel",
-               "mlist", "mo", "mre", "mdel", "mdelok", "mconf", "medit", "me", "mx", "my", "mdone"):
+               "mlist", "mo", "mre", "mdel", "mdelok", "mrow", "mconf", "medit", "me", "mx", "my", "mdone"):
         return await match_actions(cb, state, uid, act, a)
-    if act in ("dl", "dlm", "dlg", "top", "tf", "tfm", "dz", "dzs", "total", "tot", "tp"):
+    if act in ("dl", "dlm", "dlg", "file", "reg", "regedit", "regreset", "top", "tf", "tfm", "dz", "dzs", "total", "tot", "tp"):
         return await extra_actions(cb, state, uid, act, a)
 
     # ----- jadval -----
@@ -840,6 +898,12 @@ async def dispatch(cb: CallbackQuery, state: FSMContext, uid: int, act: str, a: 
         if not team:
             return STALE
         await show(cb, *bonus_view(team))
+        return
+    if act == "bm":
+        team, t = team_ctx(uid, int(a[0]))
+        if not team:
+            return STALE
+        await show(cb, *bonus_view(team, True))
         return
     if act in ("ba", "bq"):
         team, t = team_ctx(uid, int(a[0]))
@@ -1060,20 +1124,28 @@ async def match_actions(cb, state, uid, act, a):
         kb.append([B("⬅️ Orqaga", f"pt:open:{t['id']}")])
         await show(cb, "<b>✏️ Qaysi o'yinni ko'ramiz?</b>", K(*kb))
         return
-    if act in ("mo", "mdel", "mdelok"):
+    if act in ("mo", "mdel", "mdelok", "mrow"):
         m = ptsdb.get_match(int(a[0]))
         t = own(uid, m["tid"]) if m else None
         if not t:
             return STALE
         if act == "mo":
             teams = as_dicts(ptsdb.teams(t["id"]))
-            rows = ptscalc.match_rows(teams, as_dicts(ptsdb.match_results(m["id"])))
+            rows = ptscalc.match_rows(teams, as_dicts(ptsdb.match_results(m["id"])), rules_of(t["id"]))
             lines = "\n".join(f"{r['place']:>2}. {r['name'][:18]:<18} {r['kills']:>2}k  {r['pts']:>2} pts" for r in rows)
             await show(cb, f"<b>Match {m['num']}</b>\n\n<pre>{escape(lines)}</pre>", K(
+                [B("✏️ Qatorni tahrirlash", f"pt:mrow:{m['id']}", "success")],
                 [B("🔁 Qayta kiritish", f"pt:mre:{m['id']}", "primary"),
                  B("🗑 O'chirish", f"pt:mdel:{m['id']}", "danger")],
                 [B("⬅️ Orqaga", f"pt:mlist:{t['id']}")],
             ))
+        elif act == "mrow":
+            await state.clear()
+            await state.update_data(
+                tid=t["id"], mnum=m["num"], order=[], kills={}, replace=m["id"], players=None, warn=None,
+                rows=[[r["team_id"], r["kills"]] for r in ptsdb.match_results(m["id"])])
+            await show(cb, *confirm_view(await state.get_data(),
+                                         "✏️ Tuzatmoqchi bo'lgan o'rinni «Tahrirlash» orqali tanlang."))
         elif act == "mdel":
             await show(cb, f"<b>Match {m['num']}</b> o'chirilsinmi?", K(
                 [B("✅ Ha, o'chirish", f"pt:mdelok:{m['id']}", "danger"), B("❌ Yo'q", f"pt:mo:{m['id']}", "primary")]))
@@ -1266,6 +1338,41 @@ async def extra_actions(cb, state, uid, act, a):
         else:
             await send_table(cb.message, uid, t, upto=num, kb=kb)
         return
+    if act in ("reg", "regedit", "regreset"):
+        t = own(uid, int(a[0]))
+        if not t:
+            return STALE
+        if act == "regreset":
+            db.set_text(f"reg_{t['id']}", "")
+            await state.clear()
+            await show(cb, *reg_view(t))
+            return "Standart reglament qaytarildi"
+        if act == "regedit":
+            await state.set_state(PT.reg)
+            await state.update_data(tid=t["id"])
+            await show(cb, "✏️ <b>O'rin ochkolarini yozing</b> (probel yoki vergul bilan, 1-o'rindan boshlab).\n"
+                           "Masalan: <code>10 6 5 4 3 2 1 1</code>\n"
+                           "Kill ochkosini o'zgartirish uchun 2-qatorga raqam yozing (masalan <code>1</code>).",
+                       K([B("⬅️ Orqaga", f"pt:reg:{t['id']}")]))
+            return
+        await state.clear()
+        await show(cb, *reg_view(t))
+        return
+    if act == "file":
+        t = own(uid, int(a[0]))
+        upto, only = int(a[1]) or None, int(a[2]) or None
+        if not t:
+            return STALE
+        rows = table_rows(t["id"], upto, only)
+        if not rows:
+            return "Ma'lumot yo'q."
+        label_ = f"MATCH {only}" if only else ("OVERALL STANDINGS" if not upto or upto <= 1 else f"OVERALL · MATCH 1-{upto}")
+        png = await asyncio.to_thread(ptsrender.render_image, t["title"], t["host"], rows, label_, design_of(uid),
+                                      [] if only else adjust_notes(t["id"]))
+        if not png:
+            return "Rasm yaratib bo'lmadi."
+        await cb.message.answer_document(BufferedInputFile(png, filename=f"{t['title'][:30]}.png"))
+        return
     if act == "total":
         t = own(uid, int(a[0]))
         if not t:
@@ -1404,3 +1511,36 @@ async def menu_design(message: Message, state: FSMContext):
     await state.clear()
     text, kb = design_menu(message.from_user.id)
     await message.answer(text, reply_markup=kb)
+
+
+@router.message(StateFilter(PT.reg), NOT_SPECIAL)
+async def got_reg(message: Message, state: FSMContext):
+    import json
+    import re as _re
+    d = await state.get_data()
+    t = own(message.from_user.id, d.get("tid", 0))
+    if not t:
+        await state.clear()
+        return
+    lines = [x for x in (message.text or "").splitlines() if x.strip()]
+    try:
+        places = [int(x) for x in _re.split(r"[\s,;]+", lines[0].strip()) if x]
+        kill = int(lines[1].strip()) if len(lines) > 1 else 1
+        if not 1 <= len(places) <= 25 or any(not 0 <= p <= 100 for p in places) or not 0 <= kill <= 20:
+            raise ValueError
+    except (ValueError, IndexError):
+        await message.answer("Format: <code>10 6 5 4 3 2 1 1</code> (1–25 ta son, 0–100). 2-qatorda kill ochkosi (ixtiyoriy).")
+        return
+    db.set_text(f"reg_{t['id']}", json.dumps({"place": places, "kill": kill}))
+    await state.clear()
+    text, kb = reg_view(t)
+    await message.answer("✅ Saqlandi. Jadval shu reglament bo'yicha qayta hisoblanadi.\n\n" + text, reply_markup=kb)
+
+
+@router.message(F.text == BTN_PTS_REG)
+async def menu_reg(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer(
+        "📜 <b>Reglament</b>\nTurnir reglamentlari @tournament_reglament kanalida. Ochkolarni turnir ichida "
+        "«📜 Reglament» tugmasi orqali o'zgartirish mumkin.",
+        reply_markup=K([ibtn("📢 Reglamentlar kanali", "primary", url=REGLAMENT_URL)]))

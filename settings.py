@@ -84,6 +84,7 @@ def settings_view(uid: int):
         ],
         [InlineKeyboardButton(text="Post qolipini o'zgartirish", callback_data="st:edit:template")],
         [InlineKeyboardButton(text="Akkaunt va chatlar (avto yuborish)", callback_data="ub:menu")],
+        [InlineKeyboardButton(text="🌐 Til / Язык / Language", callback_data="lg:menu")],
     ]
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 

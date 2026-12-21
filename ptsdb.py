@@ -1,5 +1,6 @@
 """Pts hisoblagich uchun baza jadvallari va so'rovlar (turnir, jamoa, o'yin, bonus/jarima)."""
 import db
+import ptscalc
 
 conn = db.conn
 
@@ -55,6 +56,20 @@ def init() -> None:
             name TEXT NOT NULL,
             kills INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS t_pending(
+            user_id INTEGER NOT NULL,
+            tid INTEGER NOT NULL,
+            data TEXT NOT NULL,
+            updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(user_id, tid)
+        );
+        CREATE TABLE IF NOT EXISTS t_shots(
+            tid INTEGER NOT NULL,
+            num INTEGER NOT NULL,
+            sha TEXT NOT NULL,
+            PRIMARY KEY(tid, num, sha)
+        );
+        CREATE INDEX IF NOT EXISTS i_players_tid ON t_players(tid, num);
         """
     )
     cols = {r[1] for r in conn.execute("PRAGMA table_info(t_tournaments)")}
@@ -93,6 +108,8 @@ def set_total(tid: int, total: int) -> None:
 def delete_tournament(tid: int) -> None:
     conn.execute("DELETE FROM t_roster WHERE tid=?", (tid,))
     conn.execute("DELETE FROM t_players WHERE tid=?", (tid,))
+    conn.execute("DELETE FROM t_pending WHERE tid=?", (tid,))
+    conn.execute("DELETE FROM t_shots WHERE tid=?", (tid,))
     conn.execute("DELETE FROM t_results WHERE match_id IN (SELECT id FROM t_matches WHERE tid=?)", (tid,))
     conn.execute("DELETE FROM t_matches WHERE tid=?", (tid,))
     conn.execute("DELETE FROM t_adjust WHERE tid=?", (tid,))
@@ -173,6 +190,7 @@ def delete_match(mid: int) -> None:
     m = get_match(mid)
     if m:
         conn.execute("DELETE FROM t_players WHERE tid=? AND num=?", (m["tid"], m["num"]))
+        conn.execute("DELETE FROM t_shots WHERE tid=? AND num=?", (m["tid"], m["num"]))
     conn.execute("DELETE FROM t_results WHERE match_id=?", (mid,))
     conn.execute("DELETE FROM t_matches WHERE id=?", (mid,))
     conn.commit()
@@ -259,15 +277,36 @@ def set_players(tid: int, num: int, rows) -> None:
     conn.commit()
 
 
-def top_fraggers(tid: int, limit: int = 5, upto: int | None = None):
-    sql = "SELECT name, slot, SUM(kills) AS kills FROM t_players WHERE tid=?"
+def _rules(tid: int):
+    import json
+    raw = db.get_text(f"reg_{tid}", "")
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        return None
+
+
+def standings_of(tid: int, upto: int | None = None):
+    """Turnirning (tasdiqlangan o'yinlar bo'yicha) Overall Standings jadvali."""
+    res = [dict(r) for r in all_results(tid)]
+    if upto:
+        res = [r for r in res if r["num"] <= upto]
+    return ptscalc.standings([dict(t) for t in teams(tid)], res, [dict(a) for a in adjusts(tid)], _rules(tid))
+
+
+def player_rows(tid: int, upto: int | None = None):
+    sql = "SELECT slot, name, kills FROM t_players WHERE tid=?"
     args = [tid]
     if upto:
         sql += " AND num<=?"
         args.append(upto)
-    sql += " GROUP BY name, slot HAVING SUM(kills)>0 ORDER BY kills DESC, name LIMIT ?"
-    args.append(limit)
-    return conn.execute(sql, args).fetchall()
+    return [(r["slot"], r["name"], r["kills"]) for r in conn.execute(sql, args)]
+
+
+def top_fraggers(tid: int, limit: int = 5, upto: int | None = None):
+    """Eng ko'p kill qilganlar. Teng bo'lsa - jamoasi Overall Standings da yuqori bo'lgan oldinda."""
+    pos = {r["slot"]: r["pos"] for r in standings_of(tid, upto)}
+    return ptscalc.rank_fraggers(player_rows(tid, upto), pos, limit)
 
 
 def add_fragger(tid: int, name: str, kills: int) -> None:
@@ -279,3 +318,78 @@ def add_fragger(tid: int, name: str, kills: int) -> None:
 def clear_manual_fraggers(tid: int) -> None:
     conn.execute("DELETE FROM t_players WHERE tid=? AND num=0", (tid,))
     conn.commit()
+
+
+# ---------- PRO: kutilayotgan (tasdiqlanmagan) jarayonlar ----------
+
+def save_pending(uid: int, tid: int, obj: dict) -> None:
+    import json
+    conn.execute(
+        "INSERT INTO t_pending(user_id, tid, data, updated) VALUES(?, ?, ?, CURRENT_TIMESTAMP) "
+        "ON CONFLICT(user_id, tid) DO UPDATE SET data=excluded.data, updated=CURRENT_TIMESTAMP",
+        (uid, tid, json.dumps(obj, ensure_ascii=False)),
+    )
+    conn.commit()
+
+
+def load_pending(uid: int, tid: int):
+    import json
+    row = conn.execute("SELECT data FROM t_pending WHERE user_id=? AND tid=?", (uid, tid)).fetchone()
+    if not row:
+        return None
+    try:
+        return json.loads(row["data"])
+    except ValueError:
+        return None
+
+
+def drop_pending(uid: int, tid: int) -> None:
+    conn.execute("DELETE FROM t_pending WHERE user_id=? AND tid=?", (uid, tid))
+    conn.commit()
+
+
+def shot_match(tid: int, sha: str):
+    """Shu screenshot qaysi tasdiqlangan matchda ishlatilgan (o'yin raqami) yoki None."""
+    row = conn.execute("SELECT num FROM t_shots WHERE tid=? AND sha=? ORDER BY num LIMIT 1", (tid, sha)).fetchone()
+    return row["num"] if row else None
+
+
+def commit_match(tid: int, num: int, entries, players, roster: dict, shas, replace_mid: int | None = None) -> int:
+    """Tasdiqlangan matchni BITTA atomik tranzaksiyada yozadi.
+
+    entries: [(team_id, place, kills)]; players: [(slot, nik, kills)]; roster: {slot: [nik]};
+    shas: [screenshot sha256]. replace_mid berilsa eski natija, o'yinchi killari va hashlar to'liq
+    almashtiriladi (kill ustiga kill qo'shilmaydi). Xatoda hech narsa yozilmaydi.
+    """
+    import json
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if replace_mid:
+            m = conn.execute("SELECT * FROM t_matches WHERE id=? AND tid=?", (replace_mid, tid)).fetchone()
+            if not m:
+                raise ValueError("Tahrirlanayotgan match topilmadi")
+            num = m["num"]
+            mid = replace_mid
+            conn.execute("DELETE FROM t_results WHERE match_id=?", (mid,))
+        else:
+            if conn.execute("SELECT 1 FROM t_matches WHERE tid=? AND num=?", (tid, num)).fetchone():
+                raise ValueError(f"Match {num} allaqachon tasdiqlangan")
+            mid = conn.execute("INSERT INTO t_matches(tid, num) VALUES(?, ?)", (tid, num)).lastrowid
+        conn.executemany("INSERT INTO t_results(match_id, team_id, place, kills) VALUES(?, ?, ?, ?)",
+                         [(mid, t, p, k) for t, p, k in entries])
+        conn.execute("DELETE FROM t_players WHERE tid=? AND num=?", (tid, num))
+        conn.executemany("INSERT INTO t_players(tid, num, slot, name, kills) VALUES(?, ?, ?, ?, ?)",
+                         [(tid, num, s, n, k) for s, n, k in players])
+        conn.execute("DELETE FROM t_shots WHERE tid=? AND num=?", (tid, num))
+        conn.executemany("INSERT OR IGNORE INTO t_shots(tid, num, sha) VALUES(?, ?, ?)", [(tid, num, h) for h in shas])
+        for slot, names in roster.items():
+            conn.execute(
+                "INSERT INTO t_roster(tid, slot, players) VALUES(?, ?, ?) "
+                "ON CONFLICT(tid, slot) DO UPDATE SET players=excluded.players",
+                (tid, slot, json.dumps(names, ensure_ascii=False)))
+        conn.commit()
+        return mid
+    except Exception:
+        conn.rollback()
+        raise

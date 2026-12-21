@@ -3,3 +3,8 @@ bot.db
 .session_key
 __pycache__/
 *.pyc
+.env
+bot.db
+.session_key
+__pycache__/
+*.pyc

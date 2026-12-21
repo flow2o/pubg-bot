@@ -25,6 +25,9 @@ from aiogram.types import (
 )
 
 import admin
+import adminx
+import guide
+import i18n
 import ai
 import backup
 import db
@@ -34,6 +37,7 @@ import ocr
 import pro
 import pts
 import ptsdb
+import uptime
 import settings
 import slots
 import sub
@@ -298,6 +302,9 @@ async def cmd_start(message: Message, state: FSMContext):
     await state.clear()
     u = message.from_user
     db.upsert_user(u.id, u.username, u.full_name)
+    if not i18n.has_lang(u.id):  # birinchi marta: til tanlash
+        await message.answer(i18n.PICK_TEXT, reply_markup=guide.lang_kb())
+        return
     await message.answer(
         db.get_text("welcome", DEFAULT_TEXTS["welcome"]), reply_markup=main_kb(u.id)
     )
@@ -319,6 +326,10 @@ async def btn_channels(message: Message, state: FSMContext):
 @router.message(F.text == BTN_GUIDE)
 async def btn_guide(message: Message, state: FSMContext):
     await state.clear()
+    if is_host(message.from_user.id):
+        text, kb = guide.menu(message.from_user.id)
+        await message.answer(text, reply_markup=kb)
+        return
     await message.answer(db.get_text("guide", DEFAULT_TEXTS["guide"]))
 
 
@@ -574,7 +585,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: v15 (stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: v16 (stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
@@ -621,11 +632,14 @@ async def main():
         db.set_role(aid, "admin")
 
     bot = Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    bot.session.middleware(i18n.TranslateRequests())  # chiquvchi xabarlarni foydalanuvchi tiliga tarjima qiladi
     await backup.auto_restore(bot)  # Render'da baza o'chgan bo'lsa, qadalgan zaxiradan tiklaydi
     dp = Dispatcher(storage=SqliteStorage())  # holat bazada: qayta ishga tushsa ham saqlanadi
     dp.errors.register(on_error)
     # Majburiy obuna: adminlardan tashqari hamma uchun, har qanday handler'dan oldin
     dp.callback_query.outer_middleware(StaleCallbackMiddleware())
+    dp.message.outer_middleware(i18n.InboundLang())
+    dp.callback_query.outer_middleware(i18n.InboundLang())
     dp.message.outer_middleware(PauseMiddleware())
     dp.callback_query.outer_middleware(PauseMiddleware())
     dp.message.outer_middleware(sub.SubscriptionMiddleware())
@@ -643,12 +657,17 @@ async def main():
     dp.include_router(admin.router)
     dp.include_router(sub.admin_router)
     dp.include_router(backup.router)
+    dp.include_router(adminx.router)
+    dp.include_router(guide.router)
     web_runner = await keepalive.start()          # Render uxlamasligi uchun (faqat PORT bo'lsa)
     backup_task = asyncio.create_task(backup.loop(bot))
+    uptime_task = asyncio.create_task(uptime.loop(bot))
     try:
         await dp.start_polling(bot)
     finally:
         backup_task.cancel()
+        uptime_task.cancel()
+        uptime.flush()
         try:
             if not backup.is_fresh():
                 await backup.save_pinned(bot)  # o'chirishdan oldin oxirgi zaxira

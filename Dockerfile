@@ -1,7 +1,8 @@
 FROM python:3.12-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tesseract-ocr fonts-dejavu-core \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus \
+       tesseract-ocr-fra tesseract-ocr-chi-sim fonts-dejavu-core fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -10,5 +11,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # bot.db va .session_key shu papkada saqlanadi (Render'da doimiy disk ulanadi)
-ENV DATA_DIR=/data
+ENV DATA_DIR=/data \
+    OMP_THREAD_LIMIT=1
 CMD ["python", "bot.py"]
