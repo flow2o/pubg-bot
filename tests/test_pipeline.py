@@ -85,7 +85,9 @@ def test05_unicode_poster():
             {"pos": 3, "id": 3, "slot": 3, "name": "Équipe Français", "mp": 1, "cd": 0, "pp": 5, "kp": 1, "bonus": 0, "tt": 6, "last": 3}]
     assert ptsrender.render_overall_poster("T", "H", rows, 1, 2)[:4] == b"\x89PNG"
     fr = [{"name": "Игрок", "kills": 9}, {"name": "玩家", "kills": 8}, {"name": "Élan", "kills": 7}]
-    assert ptsrender.render_fraggers_poster("T", "H", fr, 1, 2)[:4] == b"\x89PNG"
+    b = ptsrender.render_fraggers_poster("T", "H", fr + fr[:2], 1, 2, "2/4")
+    assert b[:2] == b"\xff\xd8"                       # qolip ustidagi dizayn (JPEG)
+    assert ptsrender.render_fraggers_poster("T", "H", fr, 1, 2, style="navy")[:4] == b"\x89PNG"
 
 
 def test06_fragger_tiebreak_by_team_position():

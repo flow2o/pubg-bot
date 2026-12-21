@@ -829,7 +829,10 @@ async def dispatch(cb: CallbackQuery, state: FSMContext, uid: int, act: str, a: 
             return STALE
         tid = ptsdb.create_tournament(uid, d["title"], d["pend"])
         await state.clear()
-        await show(cb, *tour_view(ptsdb.get_tournament(tid), "✅ Turnir ochildi! Endi jamoalarni kiriting."))
+        await show(cb, "✅ Turnir ochildi!\n\n<b>Bu qanday turnir?</b>\nNechta o'yin (carta) bo'ladi? "
+                   "Rasm tagida «1/4» ko'rinishida yoziladi, «Rezni yuklab olish» ham shunga qarab chiqadi.",
+                   K([B("3 carta", f"pt:tot:{tid}:3", "primary"), B("4 carta", f"pt:tot:{tid}:4", "primary")],
+                     [B("5 carta (final)", f"pt:tot:{tid}:5", "success"), B("Boshqa son", f"pt:total:{tid}")]))
         return
 
     # ----- turnir -----
@@ -1295,7 +1298,7 @@ def tour_picker(uid: int, nxt: str, title: str):
 def dl_view(t):
     tid = t["id"]
     ms = {m["num"]: m for m in ptsdb.matches(tid)}
-    n = max(6, max(ms, default=0))
+    n = max(int(t["total"] or 1), max(ms, default=0))
     btns = [B(f"Match {i}", f"pt:dlm:{tid}:{i}" if i in ms else "pt:dlm:0:0", "primary" if i in ms else None)
             for i in range(1, n + 1)]
     kb = [btns[i:i + 2] for i in range(0, len(btns), 2)]
@@ -1386,7 +1389,8 @@ async def extra_actions(cb, state, uid, act, a):
         if not t:
             return STALE
         ptsdb.set_total(t["id"], int(a[1]))
-        await show(cb, *tour_view(ptsdb.get_tournament(t["id"]), f"✅ O'yinlar soni: {a[1]}"))
+        await show(cb, *tour_view(ptsdb.get_tournament(t["id"]),
+                                  f"✅ O'yinlar soni: {a[1]}" + ("\n👉 Endi jamoalarni kiriting." if not ptsdb.teams(t["id"]) else "")))
         return
     if act == "top":
         t = own(uid, int(a[0]))

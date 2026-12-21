@@ -113,7 +113,7 @@ async def lg_cb(cb: CallbackQuery, state: FSMContext):
     await cb.answer()
 
 
-@router.message(Command("lang"))
+@router.message(Command("lang", "language", "til"))
 async def cmd_lang(message: Message, state: FSMContext):
     await state.clear()
     await message.answer(i18n.PICK_TEXT, reply_markup=lang_kb())

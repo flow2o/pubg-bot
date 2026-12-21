@@ -134,28 +134,67 @@ class AdminOnly(Filter):
 
 # ---------- klaviaturalar ----------
 
-def rbtn(text: str, style: str | None = None) -> KeyboardButton:
-    """Pastdagi tugma. style: primary (ko'k), success (yashil), danger (qizil).
+# ---------- tugma tahriri (bosh admin: matn / rang / premium emoji) ----------
+import json as _json
+import time as _time
 
-    Rangli tugmalar Bot API 9.4+ va yangi Telegram ilovalarida ko'rinadi.
-    Eski versiyada rang e'tiborsiz qoladi, tugma esa odatdagidek ishlaydi.
-    """
-    if style:
+_OV = {"t": 0.0, "raw": None, "data": {}}
+SEEN_BUTTONS: dict[str, bool] = {}      # asl matn -> inline (True) / pastki menyu (False)
+
+
+def btn_overrides() -> dict:
+    now = _time.time()
+    if now - _OV["t"] > 5:
+        _OV["t"] = now
         try:
-            return KeyboardButton(text=text, style=style)
+            raw = db.get_text("btn_over", "")
         except Exception:
-            pass
-    return KeyboardButton(text=text)
+            raw = ""
+        if raw != _OV["raw"]:
+            _OV["raw"] = raw
+            try:
+                _OV["data"] = _json.loads(raw) if raw else {}
+            except ValueError:
+                _OV["data"] = {}
+    return _OV["data"]
+
+
+def btn_override_reset_cache() -> None:
+    _OV["t"] = 0.0
+
+
+def _ov(text: str, style, inline: bool):
+    SEEN_BUTTONS.setdefault(text, inline)
+    o = btn_overrides().get(text)
+    emoji = None
+    if o:
+        if inline and o.get("t"):
+            text = o["t"]                 # pastki menyu matni o'zgarmaydi: handlerlar shu matn bo'yicha ishlaydi
+        if o.get("s"):
+            style = None if o["s"] == "default" else o["s"]
+        emoji = o.get("e") or None
+    return text, style, emoji
+
+
+def _make(cls, text, style, emoji, **kwargs):
+    for kw in ({"style": style, "icon_custom_emoji_id": emoji}, {"style": style}, {"icon_custom_emoji_id": emoji}, {}):
+        kw = {k: v for k, v in kw.items() if v}
+        try:
+            return cls(text=text, **kw, **kwargs)
+        except Exception:
+            continue
+    return cls(text=text, **kwargs)
+
+
+def rbtn(text: str, style: str | None = None) -> KeyboardButton:
+    text, style, emoji = _ov(text, style, False)
+    return _make(KeyboardButton, text, style, emoji)
 
 
 def ibtn(text: str, style: str | None = None, **kwargs) -> InlineKeyboardButton:
-    """Xabar ostidagi tugma (url yoki callback_data), ixtiyoriy rang bilan."""
-    if style:
-        try:
-            return InlineKeyboardButton(text=text, style=style, **kwargs)
-        except Exception:
-            pass
-    return InlineKeyboardButton(text=text, **kwargs)
+    """Xabar ostidagi tugma (url yoki callback_data), ixtiyoriy rang / premium emoji bilan."""
+    text, style, emoji = _ov(text, style, True)
+    return _make(InlineKeyboardButton, text, style, emoji, **kwargs)
 
 
 def shift_rows(uid: int) -> list[list[KeyboardButton]]:

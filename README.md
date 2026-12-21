@@ -169,3 +169,33 @@ Cheklovlar (halol):
   Boshqa ko'rinishda xato bo'lsa: `python tests/build_digit_bank.py` bilan qayta quring. Noaniq kill hech qachon 0 deb olinmaydi.
 - Bepul Render CPU sekin: sahifa boshiga 2–6 soniya (log: o'rtacha/maksimal vaqt).
 - Docker: tesseract eng/rus/fra/chi-sim, `fonts-noto-cjk`, OpenCV, rapidfuzz.
+
+### v17.1 — tezlik va qulaylik
+- OCR: nik qatorlari bitta Tesseract chaqiruvida o'qiladi (sahifa boshiga ~2× tez; sekin CPU'da farq kattaroq).
+- Har rasm yuborilishi bilan fonda o'qiladi; hamma rasm uchun BITTA yangilanuvchi xabar («✅ O'qildi: 5/6, ❌ qabul qilinmadi: 1,
+  📭 rasmda yo'q slotlar: …»). «📊 HISOBLASH» endi tezkor (OCR allaqachon bajarilgan). Yetishmayotgan rasmni keyin ham yuborish yoki
+  previewdan «➕ Yana rasm qo'shish» mumkin; xato rasm qayta yuborilsa qayta o'qiladi.
+- Ixcham preview: jamoa nomi/kill/PP/KP/TT, shu matchning eng ko'p kill qilganlari (jamoasi bilan), muammolar guruhlangan;
+  «👥 O'yinchilar» va «🏆 Overall» alohida tugmalarda. Qo'lda jamoa qo'shish («➕ Jamoa»: `slot o'rin kill`).
+- Turnir yaratilganda 3/4/5 carta so'raladi; «Rezni yuklab olish» match tugmalari shunga qarab; posterlarda «3/5» yoziladi;
+  ikkala poster bir vaqtda (albom) yuboriladi.
+- Matn kutish holati menyu tugmalari va buyruqlarni yutmaydi; Week/Day erkin formatda («Week 1, Day 3»).
+- `/lang`, `/language`, `/til` — til tanlash.
+- Testlar: `tests/test_pro_flow.py` Telegram oqimini aiogram **soxta (stub)** moduli bilan sinaydi (haqiqiy aiogram bo'lsa u ishlatiladi).
+
+### v17.2
+- Week/Day standart `0 0` (postda «Week 00 · Day 00»), `/weekday` yoki ✏️ Tahrirlash → 📅 orqali o'zgartiriladi.
+- «Save lobby» (oldingi matchlar rosteri) moslashda ENDI ISHLATILMAYDI: o'yinchilar almashadi, shuning uchun slot faqat shu match
+  rasmlaridagi lobby (jamoalar ro'yxati) sahifalaridan aniqlanadi. Slotsiz jamoa qolsa, bot qaysi slotlar lobby rasmida
+  ko'rinmaganini aytadi — o'sha lobby rasmini qo'shing.
+- Buyruqlar (`cmds.py`, «/» menyusida rol bo'yicha): ommaviy `/profil /lang /cancel /dizayn /id`; host `/turnirlar /natija /fraggers
+  /match /screenshot /weekday /vaqt`; admin `/stats /broadcast /ban /unban /pro /logs /ping /tugma` + eski admin buyruqlari.
+- `/tugma` (bosh admin): tugma rangi, xabar ostidagi tugma matni va premium emoji (pastki menyu matni o'zgarmaydi — handlerlar
+  matn bo'yicha ishlaydi). Premium emoji Telegram talabiga ko'ra bot egasida Premium bo'lganda ko'rinadi.
+- Admin'ga «Tugmada xabar kelmadi» va vaqtinchalik tarmoq (Connection reset) xatolari endi yuborilmaydi / tarixga yozilmaydi.
+
+### v17.3 — Top 5 Fraggers qolip dizayni
+`ptsrender.render_fraggers_poster` endi `ocr_assets/top5-template.jpg` qolipi ustiga yozadi (veb-generatordagi koordinatalar bilan):
+tashkilotchi (host), 2 qatorli gradient sarlavha (turnir nomi), Week/Day, 5 ta nik + kill, pastda «MATCH 3/5».
+Shriftlar: `fonts/Anton-Regular.ttf`, `fonts/Montserrat-VF.ttf` (OFL) + rus/xitoy/fransuz uchun zaxira shriftlar. Eski navy dizayn: `style="navy"`.
+Qolipni almashtirish uchun shu nomdagi rasmni (2400×2455) almashtiring; koordinatalar `render_fraggers_poster` ichida.

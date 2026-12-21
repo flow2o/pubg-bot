@@ -7,25 +7,32 @@ Faqat Telegram bilan ishlaydi. Hamma og'ir ish boshqa modullarda:
   result_service.py - preview, tekshiruv, tahrirlash, hisobot matni
   ptsdb.py          - pending (restartdan keyin tiklanadi) va atomik commit_match
 
-Oqim: tugma -> rasmlar (roster + natija sahifalari) -> 📊 HISOBLASH -> preview -> (tahrir) ->
-✅ TASDIQLASH -> faqat shundan keyin bazaga yoziladi va 2 ta poster chiqadi.
+Oqim: tugma -> rasmlar yuboriladi (har biri DARHOL fonda o'qiladi, hammasi uchun BITTA yangilanuvchi holat
+xabari: «5/6 o'qildi») -> 📊 HISOBLASH (tezkor, qayta OCR yo'q) -> preview -> (tahrir) ->
+✅ TASDIQLASH -> faqat shundan keyin bazaga yoziladi va 2 ta poster birga chiqadi.
 """
 import asyncio
 import hashlib
 import logging
+import os
+import re
 import time
+import unicodedata
 from collections import defaultdict, deque
 
 from aiogram import Bot, F, Router
+from aiogram.dispatcher.event.bases import SkipHandler
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import BufferedInputFile, CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, InputMediaPhoto, Message
 
 import db
 import ptsdb
 import ptsrender
 import result_ocr
+import result_parser
 import result_service as S
 from common import HostOnly
 from pts import B, K, PRO_NOTE, e, own, pro_allowed, pro_beta, show
@@ -34,28 +41,31 @@ router = Router()
 router.message.filter(HostOnly())
 router.callback_query.filter(HostOnly())
 
-MAX_IMAGES = 25
-RATE_PER_HOUR = 30
+MAX_IMAGES = 30
+RATE_PER_HOUR = 150           # soatiga rasm soni
 LOW_RES_WIDTH = 1800          # shundan kichik rasmda matn xira: OCR ishonchsiz
+TEXT_TTL = 180                # matn kutish holati shuncha soniyadan keyin o'zi tugaydi
 _stamps: dict[int, deque] = defaultdict(deque)
 _busy: set[int] = set()
-_ocr_sem = asyncio.Semaphore(2)
+_workers: set[tuple] = set()
+_locks: dict[tuple, asyncio.Lock] = defaultdict(asyncio.Lock)
+_last_edit: dict[tuple, float] = {}
+_ocr_sem = asyncio.Semaphore(max(1, min(3, os.cpu_count() or 1)))   # ko'p yadroli hostda rasmlar parallel
 _timing: list[float] = []     # sahifa boshiga OCR vaqti (o'rtacha / maksimal log qilinadi)
 
 
 class PRO(StatesGroup):
-    collect = State()
     text = State()
 
 
 INTRO = (
     "📸 <b>SCREENSHOT NATIJALARINI HISOBLASH</b>\n\n"
-    "Turnir: <b>{title}</b>\nMatch: <b>{mnum:02d}</b>{rep}\n\n"
+    "Turnir: <b>{title}</b>\nMatch: <b>{mlab}</b>{rep}\n\n"
     "O'yin rasmlarini yuboring: jamoalar ro'yxati (ROSTER) ham, natija (RESULT) sahifalari ham — "
-    "hammasi bir match. Tartibi muhim emas, bot o'zi birlashtiradi.\n\n"
-    "⚠️ Rasmni <b>«Fayl» (Document) sifatida</b> yuborsangiz natija aniqroq: oddiy rasm Telegram'da siqiladi "
-    "va mayda yozuvlar xiralashadi.\n\n"
-    "Tayyor bo'lgach «📊 HISOBLASH» ni bosing."
+    "hammasi bir match. Tartibi muhim emas.\n"
+    "Har rasm yuborilishi bilan o'qib boriladi, holat <b>bitta xabarda</b> yangilanadi (masalan 5/6).\n\n"
+    "⚠️ Rasmni <b>«Fayl» (Document) sifatida</b> yuborsangiz aniqroq: oddiy rasm Telegram'da siqiladi.\n\n"
+    "Hammasi tayyor bo'lgach «📊 HISOBLASH» ni bosing."
 )
 
 
@@ -86,20 +96,41 @@ def _ctx(tid: int, p: dict) -> dict:
     return S.load_ctx(tid, replace_mid=p.get("replace_mid"))
 
 
+def _total(tid: int) -> int | None:
+    t = ptsdb.get_tournament(tid)
+    try:
+        return int(t["total"]) if t and t["total"] else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _mlab(tid: int, n: int) -> str:
+    tot = _total(tid)
+    return f"{n}/{tot}" if tot and n <= tot else f"{n:02d}"
+
+
 def _wd(tid: int):
     raw = db.get_text(f"pts_wd_{tid}", "")
     w, _, d = raw.partition("|")
-    return (int(w) if w.isdigit() else None), (int(d) if d.isdigit() else None)
+    return (int(w) if w.isdigit() else 0), (int(d) if d.isdigit() else 0)      # standart: Week 00 · Day 00
+
+
+def _looks_menu(txt: str) -> bool:
+    """Asosiy menyu tugmalari emoji bilan boshlanadi; buyruqlar «/» bilan."""
+    if not txt:
+        return False
+    return txt.startswith("/") or unicodedata.category(txt[0]) in ("So", "Sk")
 
 
 # ---------------------------------------------------------------------------------------------
 # klaviaturalar
 # ---------------------------------------------------------------------------------------------
 
-def collect_kb(tid: int, n: int):
+def collect_kb(tid: int, ok: int, total: int = 0, waiting: int = 0):
     rows = []
-    if n:
-        rows.append([B(f"📊 HISOBLASH ({n} ta rasm)", f"pr:go:{tid}", "success")])
+    if total:
+        lab = f"📊 HISOBLASH ({ok}/{total})" if not waiting else f"⏳ O'qilyapti… ({ok}/{total})"
+        rows.append([B(lab, f"pr:go:{tid}", "success")])
         rows.append([B("🗑 RASMLARNI TOZALASH", f"pr:clear:{tid}", "primary")])
     rows.append([B("❌ BEKOR QILISH", f"pr:x:{tid}", "danger")])
     return K(*rows)
@@ -112,6 +143,8 @@ def review_kb(pv: dict, tid: int):
     else:
         rows.append([B("⛔ Xatolarni tuzating (✏️ Tahrirlash)", f"pr:ed:{tid}", "danger")])
     rows.append([B("✏️ TAHRIRLASH", f"pr:ed:{tid}", "primary"), B("🔄 QAYTA HISOBLASH", f"pr:re:{tid}", "primary")])
+    rows.append([B("👥 O'yinchilar", f"pr:sec:{tid}:players"), B("🏆 Overall", f"pr:sec:{tid}:overall")])
+    rows.append([B("➕ Yana rasm qo'shish", f"pr:more:{tid}")])
     rows.append([B("❌ BEKOR QILISH", f"pr:x:{tid}", "danger")])
     return K(*rows)
 
@@ -124,21 +157,21 @@ def _team_label(t: dict) -> str:
 def edit_kb(pv: dict, tid: int):
     rows, row = [], []
     for i, t in enumerate(pv["teams"]):
-        row.append(B(_team_label(t), f"pr:t:{tid}:{i}"))
+        row.append(B(("❓ " if t["slot"] is None else "") + _team_label(t), f"pr:t:{tid}:{i}"))
         if len(row) == 2:
             rows.append(row)
             row = []
     if row:
         rows.append(row)
-    rows.append([B("📅 Week / Day", f"pr:wd:{tid}")])
+    rows.append([B("➕ Jamoa (qo'lda)", f"pr:mt:{tid}"), B("📅 Week / Day", f"pr:wd:{tid}")])
     rows.append([B("⬅️ Previewga qaytish", f"pr:rv:{tid}")])
     return K(*rows)
 
 
-def _grid(prefix: str, values, per=6, labels=None):
+def _grid(prefix: str, values, per=6):
     rows, row = [], []
     for v in values:
-        row.append(B(str(labels[v] if labels else v), f"{prefix}:{v}"))
+        row.append(B(str(v), f"{prefix}:{v}"))
         if len(row) == per:
             rows.append(row)
             row = []
@@ -151,18 +184,195 @@ def _grid(prefix: str, values, per=6, labels=None):
 # preview ko'rsatish
 # ---------------------------------------------------------------------------------------------
 
-async def send_report(target: Message, uid: int, tid: int, p: dict) -> None:
+async def send_report(target: Message, tid: int, p: dict, section: str = "main") -> None:
     ctx = _ctx(tid, p)
     pv = p["pv"]
     S.refresh(pv, ctx)
-    msgs = S.format_report(pv, ctx)
+    msgs = S.format_report(pv, ctx, section, total=_total(tid))
     for i, m in enumerate(msgs):
         last = i == len(msgs) - 1
         await target.answer(m, reply_markup=review_kb(pv, tid) if last else None)
 
 
-async def _edit_screen(cb: CallbackQuery, text: str, markup) -> None:
-    await show(cb, text, markup)
+# ---------------------------------------------------------------------------------------------
+# rasm yig'ish: har rasm darhol fonda o'qiladi, bitta holat xabari yangilanadi
+# ---------------------------------------------------------------------------------------------
+
+def _counts(p: dict) -> dict:
+    fs = p.get("files", [])
+    return {"all": len(fs), "ok": sum(f["st"] == "ok" for f in fs), "wait": sum(f["st"] == "wait" for f in fs),
+            "err": sum(f["st"] == "err" for f in fs), "dup": sum(f["st"] in ("dup", "used") for f in fs)}
+
+
+def _status_text(p: dict, tid: int) -> str:
+    c = _counts(p)
+    mnum = ptsdb.get_match(p["replace_mid"])["num"] if p.get("replace_mid") else ptsdb.next_match_num(tid)
+    t = f"📸 <b>Match {_mlab(tid, mnum)}</b> — rasmlar\n\n"
+    t += f"✅ O'qildi: <b>{c['ok']}/{c['all']}</b>"
+    if c["wait"]:
+        t += f" · ⏳ navbatda/o'qilmoqda: {c['wait']}"
+    if c["dup"]:
+        t += f" · ♻️ takror: {c['dup']}"
+    if c["err"]:
+        t += f" · ❌ qabul qilinmadi: {c['err']}"
+    t += "\n"
+    for n, f in enumerate(p.get("files", []), 1):
+        if f["st"] in ("err", "dup", "used"):
+            t += f"{'❌' if f['st'] == 'err' else '♻️'} {n}-rasm: {e(f.get('note', ''))}\n"
+    if not c["wait"] and c["ok"]:
+        try:
+            ctx = _ctx(tid, p)
+            pv = S.build_preview([f["page"] for f in p["files"] if f["st"] == "ok"], ctx, p.get("replace_mid"))
+            teams = pv["teams"]
+            if teams:
+                un = [x for x in teams if x["slot"] is None]
+                t += (f"\n👥 Natijada jamoa: <b>{len(teams)}</b> · lobby rasmidan slot o'qildi: "
+                      f"<b>{len(pv.get('roster_new', {}))}</b> · slot aniq: <b>{len(teams) - len(un)}</b>")
+                if un:
+                    t += "\n⚠️ Slotsiz: " + ", ".join(f"Top {x['place'] or '?'}" for x in un[:12])
+                    miss = S.free_slots(pv, ctx)
+                    if miss:
+                        t += "\n📭 Lobby rasmida ko'rinmagan slotlar: " + ", ".join(str(x["slot"]) for x in miss[:30])
+                    t += "\n<i>Shu jamoalar turgan lobby (jamoalar ro'yxati) rasmini ham yuboring — slot shu match rasmidan aniqlanadi.</i>"
+            else:
+                t += "\n<i>Natija (placement) sahifasi hali topilmadi.</i>"
+        except Exception:
+            logging.exception("PRO holat xulosasi")
+    t += "\n\nYetishmayotgan rasmni yana yuboring yoki «📊 HISOBLASH» ni bosing."
+    return t
+
+
+async def _refresh_status(bot: Bot, uid: int, tid: int, force: bool = False) -> None:
+    p = _pend(uid, tid)
+    if not p or p.get("stage") != "collect" or not p.get("status"):
+        return
+    key = (uid, tid)
+    now = time.time()
+    if not force and now - _last_edit.get(key, 0) < 1.5:
+        return
+    _last_edit[key] = now
+    c = _counts(p)
+    try:
+        await bot.edit_message_text(_status_text(p, tid), chat_id=p["status"]["chat"], message_id=p["status"]["mid"],
+                                    reply_markup=collect_kb(tid, c["ok"], c["all"], c["wait"]))
+    except TelegramBadRequest as err:
+        if "not modified" not in str(err).lower():
+            logging.warning("PRO status: %s", err)
+    except Exception:
+        logging.exception("PRO status xatosi")
+
+
+async def _process_one(bot: Bot, tid: int, mnum: int, replace: bool, f: dict, seen: set):
+    """Bitta rasmni yuklab, o'qiydi. Qaytaradi (st, note, page)."""
+    try:
+        buf = await bot.download(f["fid"])
+        raw = buf.read()
+    except Exception:
+        logging.exception("PRO: rasm yuklab bo'lmadi")
+        return "err", "yuklab olinmadi (qayta yuboring)", None
+    sha = hashlib.sha256(raw).hexdigest()
+    if sha in seen:
+        return "dup", "boshqa rasm bilan bir xil — bir marta hisoblanadi", None
+    used = ptsdb.shot_match(tid, sha)
+    if used and used != mnum:
+        return "used", f"Match {used:02d} da allaqachon ishlatilgan (ikki marta hisoblanmaydi)", None
+    t0 = time.time()
+    try:
+        async with _ocr_sem:
+            page = await asyncio.to_thread(result_ocr.read_screenshot, raw)
+    except result_ocr.OcrError as err:
+        return "err", str(err), None
+    except Exception:
+        logging.exception("PRO OCR xatosi")
+        return "err", "o'qib bo'lmadi (aniqroq, «Fayl» sifatida yuboring)", None
+    _timing.append(page.seconds)
+    logging.info("PRO OCR: %.2fs (o'rtacha %.2fs, maksimal %.2fs, jami %.2fs)", page.seconds,
+                 sum(_timing) / len(_timing), max(_timing), time.time() - t0)
+    if page.kind == "unknown" or not page.blocks:
+        return "err", "bu rasmda jamoa ro'yxati yoki natija topilmadi", None
+    d = result_parser.page_to_dict(page)
+    note = ""
+    if page.width and page.width < LOW_RES_WIDTH:
+        note = f"past o'lcham ({page.width} px): «Fayl» sifatida yuborgan ma'qul"
+    seen.add(sha)
+    return "ok", note, d
+
+
+async def _worker(bot: Bot, uid: int, tid: int) -> None:
+    key = (uid, tid)
+    try:
+        while True:
+            p = _pend(uid, tid)
+            if not p or p.get("stage") != "collect":
+                return
+            f = next((x for x in p["files"] if x["st"] == "wait"), None)
+            if f is None:
+                break
+            seen = {x["page"]["sha"] for x in p["files"] if x["st"] == "ok" and x.get("page")}
+            mnum = ptsdb.get_match(p["replace_mid"])["num"] if p.get("replace_mid") else ptsdb.next_match_num(tid)
+            if not rate_ok(uid):
+                res = ("err", "soatlik limit tugadi, birozdan keyin qayta yuboring", None)
+            else:
+                res = await _process_one(bot, tid, mnum, bool(p.get("replace_mid")), f, seen)
+            p = _pend(uid, tid)                       # qayta yuklaymiz: kutish paytida o'zgargan bo'lishi mumkin
+            if not p or p.get("stage") != "collect":
+                return
+            for x in p["files"]:
+                if x["uq"] == f["uq"] and x["st"] == "wait":
+                    x["st"], x["note"], x["page"] = res[0], res[1], res[2]
+            _save(uid, tid, p)
+            await _refresh_status(bot, uid, tid)
+    finally:
+        _workers.discard(key)
+    await _refresh_status(bot, uid, tid, force=True)
+
+
+def _kick(bot: Bot, uid: int, tid: int) -> None:
+    key = (uid, tid)
+    if key not in _workers:
+        _workers.add(key)
+        asyncio.create_task(_worker(bot, uid, tid))
+
+
+@router.message(F.photo | (F.document & F.document.mime_type.startswith("image/")))
+async def got_image(message: Message, bot: Bot):
+    uid = message.from_user.id
+    found = ptsdb.find_collect(uid)
+    if not found:
+        raise SkipHandler            # PRO rasm yig'ish bosqichida emas: boshqa funksiyalar (lobby ID OCR) oladi
+    tid, _ = found
+    if not own(uid, tid):
+        raise SkipHandler
+    if message.photo:
+        ph = message.photo[-1]
+        fid, uq, width, compressed = ph.file_id, ph.file_unique_id, ph.width, True
+    else:
+        fid, uq, width, compressed = message.document.file_id, message.document.file_unique_id, None, False
+    async with _locks[(uid, tid)]:
+        p = _pend(uid, tid)
+        if not p or p.get("stage") != "collect":
+            raise SkipHandler
+        files = p["files"]
+        ex = next((x for x in files if x["uq"] == uq), None)
+        if ex and ex["st"] != "err":
+            return                                              # bir xil rasm qayta qo'shilmaydi (jim)
+        if ex:
+            files.remove(ex)                                    # xato bo'lgan rasm qayta yuborilsa — qayta urinamiz
+        if len(files) >= MAX_IMAGES:
+            await message.answer(f"Eng ko'pi bilan {MAX_IMAGES} ta rasm. «📊 HISOBLASH» ni bosing.")
+            return
+        files.append({"fid": fid, "uq": uq, "st": "wait", "note": "", "page": None})
+        if compressed and width and width < LOW_RES_WIDTH and not p.get("warned_c"):
+            p["warned_c"] = True
+            await message.answer("⚠️ Rasm Telegram tomonidan siqilgan (" + str(width) + " px) — shunda yozuvlar xira bo'ladi. "
+                                 "Aniq o'qish uchun rasmlarni <b>«Fayl» (Document)</b> sifatida yuboring.")
+        if not p.get("status"):
+            c = _counts(p)
+            sm = await message.answer(_status_text(p, tid), reply_markup=collect_kb(tid, c["ok"], c["all"], c["wait"]))
+            p["status"] = {"chat": sm.chat.id, "mid": sm.message_id}
+        _save(uid, tid, p)
+    _kick(bot, uid, tid)
+    await _refresh_status(bot, uid, tid)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -171,6 +381,60 @@ async def _edit_screen(cb: CallbackQuery, text: str, markup) -> None:
 
 def _stale(cb):
     return cb.answer("Bu tugma eskirgan. Qaytadan boshlang.", show_alert=True)
+
+
+async def begin(msg, state: FSMContext, bot: Bot, uid: int, tid: int, act: str = "start", rep: int | None = None,
+                direct: bool = False) -> None:
+    """Rasm yig'ishni boshlaydi (tugmadan ham, /screenshot buyrug'idan ham). msg - javob yuboriladigan xabar."""
+    t = own(uid, tid)
+    back = K([B("⬅️ Orqaga", f"pt:open:{tid}")])
+    await state.clear()
+    if not t:
+        await msg.answer("Turnir topilmadi.")
+        return
+    if not pro_allowed(uid):
+        await msg.answer("🔒 Bu bo'lim beta muddati tugagan (27-dekabr). Ruxsat uchun admin bilan bog'laning: @sayfullayev2o",
+                         reply_markup=back)
+        return
+    if len(ptsdb.teams(tid)) < 2:
+        await msg.answer("Avval jamoa nomlarini kiriting (turnir menyusi → 👥 Jamoalar).", reply_markup=back)
+        return
+    old = _pend(uid, tid)
+    if act == "start" and old and old.get("stage") == "review":
+        await msg.answer("📸 Tugallanmagan hisob topildi (preview tayyor).",
+                         reply_markup=K([B("▶️ Davom ettirish", f"pr:rv:{tid}", "success")],
+                                        [B("🆕 Yangidan boshlash", f"pr:new:{tid}", "danger")],
+                                        [B("⬅️ Orqaga", f"pt:open:{tid}")]))
+        return
+    if act == "start" and not direct and not (old and old.get("stage") == "collect"):
+        ms = ptsdb.matches(tid)
+        if ms:   # tasdiqlangan matchni qayta hisoblash imkoni
+            rows = [[B("🆕 Yangi match", f"pr:new:{tid}", "success")]]
+            for m in ms[-6:]:
+                rows.append([B(f"♻️ Match {m['num']:02d} ni almashtirish", f"pr:rep:{tid}:{m['id']}")])
+            rows.append([B("⬅️ Orqaga", f"pt:open:{tid}")])
+            await msg.answer("Nima qilamiz?\n\n<i>Almashtirishda eski natija, kill va rasm hashlari to'liq o'rniga yangisi yoziladi "
+                             "(kill ustiga kill qo'shilmaydi).</i>", reply_markup=K(*rows))
+            return
+    if rep:
+        m = ptsdb.get_match(rep)
+        if not m or m["tid"] != tid:
+            await msg.answer("Match topilmadi.")
+            return
+    if act == "start" and old and old.get("stage") == "collect":
+        p = old                                             # yig'ish davom etadi
+    else:
+        p = {"stage": "collect", "files": [], "replace_mid": rep}
+    p.pop("status", None)
+    _save(uid, tid, p)
+    mnum = ptsdb.get_match(rep)["num"] if rep else ptsdb.next_match_num(tid)
+    text = INTRO.format(title=e(t["title"]), mlab=_mlab(tid, mnum),
+                        rep=" (<i>mavjud natijani almashtirish</i>)" if rep else "") + (PRO_NOTE if pro_beta() else "")
+    sm = await msg.answer(text, reply_markup=collect_kb(tid, 0))
+    p["status"] = {"chat": sm.chat.id, "mid": sm.message_id}
+    _save(uid, tid, p)
+    if any(f["st"] == "wait" for f in p["files"]):
+        _kick(bot, uid, tid)
 
 
 @router.callback_query(F.data.startswith("pr:"))
@@ -191,47 +455,8 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
 
     # ---- boshlash ----------------------------------------------------------------------
     if act in ("start", "rep", "new"):
-        if not pro_allowed(uid):
-            await show(cb, "🔒 Bu bo'lim beta muddati tugagan (27-dekabr). Ruxsat uchun admin bilan bog'laning: @sayfullayev2o", back)
-            await cb.answer()
-            return
-        if len(ptsdb.teams(tid)) < 2:
-            await cb.answer("Avval jamoa nomlarini kiriting.", show_alert=True)
-            return
-        old = _pend(uid, tid)
-        if act == "start" and old and old.get("stage") == "review":
-            await show(cb, "📸 Tugallanmagan hisob topildi (preview tayyor).",
-                       K([B("▶️ Davom ettirish", f"pr:rv:{tid}", "success")],
-                         [B("🆕 Yangidan boshlash", f"pr:new:{tid}", "danger")],
-                         [B("⬅️ Orqaga", f"pt:open:{tid}")]))
-            await cb.answer()
-            return
-        if act == "start" and not old:
-            ms = ptsdb.matches(tid)
-            if ms:   # tasdiqlangan matchni qayta hisoblash imkoni
-                rows = [[B("🆕 Yangi match", f"pr:new:{tid}", "success")]]
-                for m in ms[-6:]:
-                    rows.append([B(f"♻️ Match {m['num']:02d} ni almashtirish", f"pr:rep:{tid}:{m['id']}")])
-                rows.append([B("⬅️ Orqaga", f"pt:open:{tid}")])
-                await show(cb, "Nima qilamiz?\n\n<i>Almashtirishda eski natija, kill va rasm hashlari to'liq o'rniga yangisi yoziladi "
-                           "(kill ustiga kill qo'shilmaydi).</i>", K(*rows))
-                await cb.answer()
-                return
         rep = int(parts[3]) if act == "rep" and len(parts) > 3 else None
-        if rep:
-            m = ptsdb.get_match(rep)
-            if not m or m["tid"] != tid:
-                await _stale(cb)
-                return
-        p = {"stage": "collect", "files": [], "replace_mid": rep}
-        _save(uid, tid, p)
-        await state.clear()
-        await state.set_state(PRO.collect)
-        await state.update_data(tid=tid)
-        mnum = ptsdb.get_match(rep)["num"] if rep else ptsdb.next_match_num(tid)
-        text = INTRO.format(title=e(t["title"]), mnum=mnum,
-                            rep=" (<i>mavjud natijani almashtirish</i>)" if rep else "") + (PRO_NOTE if pro_beta() else "")
-        await show(cb, text, collect_kb(tid, 0))
+        await begin(cb.message, state, bot, uid, tid, act, rep)
         await cb.answer()
         return
 
@@ -248,31 +473,46 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await cb.answer()
         return
     if act == "clear":
+        if p.get("stage") != "collect":
+            await _stale(cb)
+            return
         p["files"] = []
         _save(uid, tid, p)
-        await state.set_state(PRO.collect)
-        await state.update_data(tid=tid)
         await show(cb, "🗑 Rasmlar tozalandi. Qaytadan yuboring.", collect_kb(tid, 0))
         await cb.answer()
         return
+    if act == "more":                       # previewdan rasm qo'shishga qaytish
+        if p.get("stage") != "review":
+            await _stale(cb)
+            return
+        p["stage"] = "collect"
+        p.pop("pv", None)
+        p.pop("status", None)
+        _save(uid, tid, p)
+        await state.clear()
+        sm = await cb.message.answer("➕ Yetishmayotgan rasmlarni yuboring. Qo'lda qilingan tahrirlar yangi hisobda qayta tiklanmaydi.",
+                                     reply_markup=collect_kb(tid, 0))
+        p["status"] = {"chat": sm.chat.id, "mid": sm.message_id}
+        _save(uid, tid, p)
+        await _refresh_status(bot, uid, tid, force=True)
+        await cb.answer()
+        return
 
-    # ---- hisoblash ---------------------------------------------------------------------
+    # ---- hisoblash (OCR allaqachon bajarilgan: tezkor) ----------------------------------
     if act == "go":
-        await _go(cb, state, bot, uid, tid, p)
+        await _go(cb, state, uid, tid, p)
         return
     if act == "re":
         if not p.get("pages"):
             await _stale(cb)
             return
         ctx = _ctx(tid, p)
-        old_warn = p.get("extra_warn", [])
         pv = S.build_preview(p["pages"], ctx, p.get("replace_mid"))
-        pv["warnings"] += old_warn
         S.refresh(pv, ctx)
         p["pv"] = pv
         _save(uid, tid, p)
         await cb.answer("Qayta hisoblandi (qo'lda tahrirlar bekor).")
-        await send_report(cb.message, uid, tid, p)
+        await send_report(cb.message, tid, p)
         return
 
     if p.get("stage") != "review":
@@ -284,22 +524,27 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
     if act == "rv":
         await state.clear()
         await cb.answer()
-        await send_report(cb.message, uid, tid, p)
+        await send_report(cb.message, tid, p)
+        return
+    if act == "sec":
+        await cb.answer()
+        await send_report(cb.message, tid, p, parts[3] if len(parts) > 3 else "main")
         return
     if act == "ok":
         await _confirm(cb, state, uid, tid, t, p, pv, ctx)
         return
     if act == "ed":
         await state.clear()
-        await show(cb, "✏️ <b>Tahrirlash</b>\nJamoani tanlang (Top · slot · kill):", edit_kb(pv, tid))
+        await show(cb, "✏️ <b>Tahrirlash</b>\nJamoani tanlang (Top · slot · kill). ❓ — slot aniqlanmagan:", edit_kb(pv, tid))
         await cb.answer()
         return
     if act == "wd":
-        await state.set_state(PRO.text)
-        await state.update_data(tid=tid, ask="wd")
-        await show(cb, "📅 Week va Day ni yuboring, masalan: <code>1 3</code> (Week 1, Day 3). "
-                   "O'chirish uchun <code>-</code>.", K([B("⬅️ Orqaga", f"pr:ed:{tid}")]))
-        await cb.answer()
+        await _ask(state, cb, tid, "wd", "📅 Week va Day ni yuboring, masalan: <code>1 3</code> yoki <code>Week 1, Day 3</code>. "
+                   "Standart: <code>0 0</code> (Week 00 · Day 00).", f"pr:ed:{tid}")
+        return
+    if act == "mt":
+        await _ask(state, cb, tid, "mt", "➕ Rasmdan o'qilmagan jamoani qo'lda kiriting: <code>Slot O'rin Kill</code>\n"
+                   "Masalan: <code>5 7 12</code> (5-slot, Top 7, jami 12 kill).", f"pr:ed:{tid}")
         return
 
     # ---- jamoa / o'yinchi tahriri -------------------------------------------------------
@@ -321,12 +566,13 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await show(cb, f"✏️ <b>Jamoa:</b> {_team_label(t_)}\n" + _team_text(pv, ctx, ti), team_kb(pv, tid, ti))
         await cb.answer()
         return
-    if act == "sl":                                  # slot tanlash
+    if act == "sl":                                  # slot tanlash: faqat bo'sh slotlar (+ joriy)
         cands = [c[0] for c in t_.get("slot_cands", [])][:4]
-        teams = sorted(ctx["teams"], key=lambda x: x["slot"])
+        free = {x["slot"] for x in S.free_slots(pv, ctx)} | ({t_["slot"]} if t_["slot"] else set())
+        teams = [x for x in sorted(ctx["teams"], key=lambda x: x["slot"]) if x["slot"] in free]
         rows = []
         if cands:
-            rows.append([B(f"⭐ {s}-slot", f"pr:ss:{tid}:{ti}:{s}", "success") for s in cands])
+            rows.append([B(f"⭐ {s}-slot", f"pr:ss:{tid}:{ti}:{s}", "success") for s in cands if s in free])
         row = []
         for x in teams:
             row.append(B(f"{x['slot']} · {x['name'][:14]}", f"pr:ss:{tid}:{ti}:{x['slot']}"))
@@ -335,9 +581,10 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
                 row = []
         if row:
             rows.append(row)
+        rows = [r for r in rows if r]
         rows.append([B("❓ Aniqlanmadi", f"pr:ss:{tid}:{ti}:0")])
         rows.append([ed_back])
-        await show(cb, "🔢 <b>Slotni tanlang</b> (⭐ — bot taklifi):", K(*rows))
+        await show(cb, "🔢 <b>Slotni tanlang</b> (faqat bo'sh slotlar; ⭐ — bot taklifi):", K(*rows))
         await cb.answer()
         return
     if act == "ss":
@@ -363,11 +610,8 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await show(cb, "✏️ <b>Tahrirlash</b>\nJamoani tanlang:", edit_kb(pv, tid))
         return
     if act == "pa":                                  # o'yinchi qo'shish
-        await state.set_state(PRO.text)
-        await state.update_data(tid=tid, ask=f"pa:{ti}")
-        await show(cb, "➕ Yangi o'yinchini yuboring: <code>Nik Kill</code> (masalan <code>FLUX 4</code>).",
-                   K([ed_back]))
-        await cb.answer()
+        await _ask(state, cb, tid, f"pa:{ti}", "➕ Yangi o'yinchini yuboring: <code>Nik Kill</code> (masalan <code>FLUX 4</code>).",
+                   f"pr:t:{tid}:{ti}")
         return
 
     # o'yinchi darajasi: pr:<act>:tid:ti:pi[:v]
@@ -387,10 +631,7 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await cb.answer()
         return
     if act == "pn":
-        await state.set_state(PRO.text)
-        await state.update_data(tid=tid, ask=f"pn:{ti}:{pi}")
-        await show(cb, f"✏️ <b>{e(pl['name'])}</b> uchun to'g'ri nikni yuboring:", K([p_back]))
-        await cb.answer()
+        await _ask(state, cb, tid, f"pn:{ti}:{pi}", f"✏️ <b>{e(pl['name'])}</b> uchun to'g'ri nikni yuboring:", f"pr:p:{tid}:{ti}:{pi}")
         return
     if act == "pk":
         rows = _grid(f"pr:pks:{tid}:{ti}:{pi}", range(0, 16), per=8)
@@ -404,15 +645,19 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await changed()
         return
     if act == "pkt":
-        await state.set_state(PRO.text)
-        await state.update_data(tid=tid, ask=f"pk:{ti}:{pi}")
-        await show(cb, "🔫 Kill sonini yuboring (0 dan 60 gacha):", K([p_back]))
-        await cb.answer()
+        await _ask(state, cb, tid, f"pk:{ti}:{pi}", "🔫 Kill sonini yuboring (0 dan 60 gacha):", f"pr:p:{tid}:{ti}:{pi}")
         return
     if act == "pd":
         S.remove_player(pv, ctx, ti, pi)
         await changed("O'chirildi")
         return
+    await cb.answer()
+
+
+async def _ask(state: FSMContext, cb: CallbackQuery, tid: int, ask: str, prompt: str, back_data: str) -> None:
+    await state.set_state(PRO.text)
+    await state.update_data(tid=tid, ask=ask, ts=time.time(), back=back_data)
+    await show(cb, prompt, K([B("⬅️ Orqaga", back_data)]))
     await cb.answer()
 
 
@@ -433,6 +678,8 @@ def team_kb(pv: dict, tid: int, ti: int):
     rows = [[B("🔢 Slot", f"pr:sl:{tid}:{ti}"), B("🏁 O'rin", f"pr:pl:{tid}:{ti}")]]
     prow = []
     for i, pl in enumerate(pv["teams"][ti]["players"]):
+        if pl.get("manual"):
+            continue
         prow.append(B(f"👤 {pl['name'][:12]}", f"pr:p:{tid}:{ti}:{i}"))
         if len(prow) == 2:
             rows.append(prow)
@@ -445,132 +692,49 @@ def team_kb(pv: dict, tid: int, ti: int):
 
 
 # ---------------------------------------------------------------------------------------------
-# rasm qabul qilish
+# HISOBLASH (OCR allaqachon yuklash paytida bajarilgan)
 # ---------------------------------------------------------------------------------------------
 
-@router.message(StateFilter(PRO.collect), F.photo | (F.document & F.document.mime_type.startswith("image/")))
-async def got_image(message: Message, state: FSMContext):
-    uid = message.from_user.id
-    d = await state.get_data()
-    tid = d.get("tid")
-    p = _pend(uid, tid) if tid else None
-    if not p or p.get("stage") != "collect" or not own(uid, tid):
-        await message.answer("Bu seans eskirgan. Turnirdan qaytadan boshlang.")
+async def _go(cb: CallbackQuery, state: FSMContext, uid: int, tid: int, p: dict) -> None:
+    if p.get("stage") != "collect":
+        await _stale(cb)
         return
-    if message.photo:
-        ph = message.photo[-1]
-        fid, uq, width = ph.file_id, ph.file_unique_id, ph.width
-        compressed = True
-    else:
-        fid, uq, width = message.document.file_id, message.document.file_unique_id, None
-        compressed = False
-    files = p["files"]
-    if any(f["uq"] == uq for f in files):
-        await message.answer("♻️ Bu rasm allaqachon qo'shilgan — qayta hisoblanmaydi.", reply_markup=collect_kb(tid, len(files)))
+    c = _counts(p)
+    if c["wait"]:
+        await cb.answer(f"Hali {c['wait']} ta rasm o'qilyapti. Bir oz kuting.", show_alert=True)
         return
-    if len(files) >= MAX_IMAGES:
-        await message.answer(f"Eng ko'pi bilan {MAX_IMAGES} ta rasm. «📊 HISOBLASH» ni bosing.", reply_markup=collect_kb(tid, len(files)))
-        return
-    files.append({"fid": fid, "uq": uq, "c": compressed})
-    _save(uid, tid, p)
-    note = ""
-    if compressed and width and width < LOW_RES_WIDTH:
-        note = ("\n⚠️ Rasm Telegram tomonidan siqilgan (" + str(width) + " px). Aniq o'qish uchun uni "
-                "<b>«Fayl» sifatida</b> yuborish tavsiya etiladi.")
-    await message.answer(f"📷 {len(files)} ta rasm qabul qilindi.{note}", reply_markup=collect_kb(tid, len(files)))
-
-
-@router.message(StateFilter(PRO.collect))
-async def collect_other(message: Message, state: FSMContext):
-    d = await state.get_data()
-    await message.answer("Iltimos, screenshot (rasm yoki fayl) yuboring, yoki tugmalardan foydalaning.",
-                         reply_markup=collect_kb(d.get("tid", 0), 0))
-
-
-# ---------------------------------------------------------------------------------------------
-# HISOBLASH
-# ---------------------------------------------------------------------------------------------
-
-async def _go(cb: CallbackQuery, state: FSMContext, bot: Bot, uid: int, tid: int, p: dict) -> None:
-    files = p.get("files") or []
-    if not files:
-        await cb.answer("Avval rasm yuboring.", show_alert=True)
+    if not c["ok"]:
+        await cb.answer("O'qilgan rasm yo'q. Avval rasm yuboring.", show_alert=True)
         return
     if uid in _busy:
         await cb.answer("Hisoblash davom etyapti…", show_alert=True)
         return
-    if not rate_ok(uid):
-        await cb.answer("Soatiga juda ko'p urinish. Birozdan so'ng qayta urinib ko'ring.", show_alert=True)
-        return
     _busy.add(uid)
     try:
         await cb.answer()
-        await show(cb, f"⏳ {len(files)} ta rasm o'qilyapti… (har biri taxminan 2–6 soniya)")
-        datas, extra = [], []
-        seen_sha: set[str] = set()
-        ctx0 = _ctx(tid, p)
-        for n, f in enumerate(files, 1):
-            try:
-                buf = await bot.download(f["fid"])
-                raw = buf.read()
-            except Exception:
-                logging.exception("PRO: rasm yuklab bo'lmadi")
-                extra.append(f"{n}-rasm yuklab olinmadi, o'tkazib yuborildi.")
-                continue
-            sha = hashlib.sha256(raw).hexdigest()
-            if sha in seen_sha:
-                extra.append(f"{n}-rasm boshqa rasm bilan bir xil — bir marta hisoblandi.")
-                continue
-            used = ptsdb.shot_match(tid, sha)
-            if used and used != ctx0["mnum"]:
-                extra.append(f"{n}-rasm allaqachon Match {used:02d} da ishlatilgan — o'tkazib yuborildi (ikki marta hisoblanmaydi).")
-                continue
-            seen_sha.add(sha)
-            datas.append(raw)
-        if not datas:
-            await show(cb, "⚠️ Hisoblash uchun yangi rasm qolmadi.\n" + "\n".join(extra), collect_kb(tid, len(files)))
-            return
-        t0 = time.time()
-        async with _ocr_sem:
-            pages = await asyncio.to_thread(result_ocr.read_many, datas)
-        total = time.time() - t0
-        ok_pages = []
-        import result_parser
-        for n, pg in enumerate(pages, 1):
-            if isinstance(pg, result_ocr.OcrError):
-                extra.append(f"{n}-rasm o'qilmadi: {pg}")
-                continue
-            _timing.append(pg.seconds)
-            if pg.width and pg.width < LOW_RES_WIDTH:
-                extra.append(f"{n}-rasm past o'lchamli ({pg.width} px): nik/kill xato bo'lishi mumkin — «Fayl» sifatida yuboring.")
-            ok_pages.append(result_parser.page_to_dict(pg))
-        logging.info("PRO OCR: %d rasm, jami %.1fs; sahifa o'rtacha %.2fs, maksimal %.2fs",
-                     len(datas), total, sum(_timing) / max(len(_timing), 1), max(_timing or [0]))
+        ctx = _ctx(tid, p)
+        pages = [f["page"] for f in p["files"] if f["st"] == "ok"]
+        pv = S.build_preview(pages, ctx, p.get("replace_mid"))
+        notes = [f"{n}-rasm: {f['note']}" for n, f in enumerate(p["files"], 1) if f["st"] == "ok" and f.get("note")]
+        pv["warnings"] += notes
+        S.refresh(pv, ctx)
         db.log_activity(uid, "pro")
-        if not ok_pages:
-            await show(cb, "⚠️ Rasmlarni o'qib bo'lmadi.\n" + "\n".join(extra), collect_kb(tid, len(files)))
-            return
-        pv = S.build_preview(ok_pages, ctx0, p.get("replace_mid"))
-        pv["warnings"] += extra
-        S.refresh(pv, ctx0)
-        shas = [pg["sha"] for pg in ok_pages]
-        newp = {"stage": "review", "files": files, "pages": ok_pages, "pv": pv, "shas": shas,
-                "replace_mid": p.get("replace_mid"), "extra_warn": extra}
+        newp = {"stage": "review", "files": [{"fid": f["fid"], "uq": f["uq"], "st": f["st"]} for f in p["files"]],
+                "pages": pages, "pv": pv, "shas": [pg["sha"] for pg in pages], "replace_mid": p.get("replace_mid")}
         _save(uid, tid, newp)
         await state.clear()
-        await show(cb, f"✅ O'qildi ({total:.0f} soniya). Quyida preview.")
-        await send_report(cb.message, uid, tid, newp)
+        await show(cb, f"✅ Hisoblandi ({c['ok']}/{c['all']} rasm). Quyida preview.")
+        await send_report(cb.message, tid, newp)
     except Exception:
         db.log_activity(uid, "pro_fail")
         logging.exception("PRO hisoblash xatosi")
-        await show(cb, "⚠️ Rasmlarni tahlil qilishda xato. Aniqroq screenshot bilan qayta urinib ko'ring.",
-                   collect_kb(tid, len(files)))
+        await show(cb, "⚠️ Hisoblashda xato. Qayta urinib ko'ring.", collect_kb(tid, c["ok"], c["all"]))
     finally:
         _busy.discard(uid)
 
 
 # ---------------------------------------------------------------------------------------------
-# matn kiritish (nik, kill, o'yinchi qo'shish, week/day)
+# matn kiritish (nik, kill, o'yinchi qo'shish, jamoa qo'shish, week/day)
 # ---------------------------------------------------------------------------------------------
 
 @router.message(StateFilter(PRO.text), F.text)
@@ -578,25 +742,51 @@ async def got_text(message: Message, state: FSMContext):
     uid = message.from_user.id
     d = await state.get_data()
     tid, ask = d.get("tid"), d.get("ask", "")
+    txt = (message.text or "").strip()
+    # Asosiy menyu tugmalari, buyruqlar va eskirgan holat HECH QACHON yutilmaydi
+    if time.time() - float(d.get("ts", 0)) > TEXT_TTL or _looks_menu(txt):
+        await state.clear()
+        raise SkipHandler
     p = _pend(uid, tid) if tid else None
+    if ask == "wd" and tid and own(uid, tid) and not (p and p.get("stage") == "review"):
+        nums = [int(x) for x in re.findall(r"\d+", txt)]
+        if not 1 <= len(nums) <= 2 or any(x > 99 for x in nums):
+            await message.answer("⚠️ Format: <code>1 3</code> yoki <code>Week 1, Day 3</code>. Standart: <code>0 0</code>.")
+            return
+        db.set_text(f"pts_wd_{tid}", f"{nums[0]}|{nums[1] if len(nums) > 1 else 0}")
+        await state.clear()
+        await message.answer(f"📅 Saqlandi: Week {nums[0]:02d} · Day {(nums[1] if len(nums) > 1 else 0):02d}")
+        return
     if not p or p.get("stage") != "review" or not own(uid, tid):
         await state.clear()
-        await message.answer("Bu seans eskirgan.")
-        return
+        raise SkipHandler
     pv, ctx = p["pv"], _ctx(tid, p)
-    txt = (message.text or "").strip()
+    if txt.casefold() in ("orqaga", "bekor", "cancel", "back", "bekor qilish"):
+        await state.clear()
+        await message.answer("✏️ Tahrirlash", reply_markup=edit_kb(pv, tid))
+        return
     kind, *a = ask.split(":")
     try:
         if kind == "wd":
             if txt == "-":
-                db.set_text(f"pts_wd_{tid}", "")
+                db.set_text(f"pts_wd_{tid}", "0|0")
             else:
-                nums = [int(x) for x in txt.replace(",", " ").split()]
-                if not 1 <= len(nums) <= 2 or any(not 0 < x < 100 for x in nums):
+                nums = [int(x) for x in re.findall(r"\d+", txt)]
+                if not 1 <= len(nums) <= 2 or any(x > 99 for x in nums):
                     raise ValueError
-                db.set_text(f"pts_wd_{tid}", f"{nums[0]}|{nums[1] if len(nums) > 1 else ''}")
+                w, dd = nums[0], (nums[1] if len(nums) > 1 else 0)
+                db.set_text(f"pts_wd_{tid}", f"{w}|{dd}")
             await state.clear()
             await message.answer("📅 Saqlandi.", reply_markup=edit_kb(pv, tid))
+            return
+        if kind == "mt":
+            slot, place, kills = [int(x) for x in re.findall(r"\d+", txt)][:3]
+            if slot not in ctx["by_slot"] or not 1 <= place <= 25 or not 0 <= kills <= 99:
+                raise ValueError
+            S.add_manual_team(pv, ctx, slot, place, kills)
+            _save(uid, tid, p)
+            await state.clear()
+            await message.answer("✅ Jamoa qo'shildi.", reply_markup=edit_kb(pv, tid))
             return
         ti = int(a[0])
         if kind == "pn":
@@ -615,8 +805,9 @@ async def got_text(message: Message, state: FSMContext):
             S.add_player(pv, ctx, ti, name.strip(), int(k))
         else:
             raise ValueError
-    except (ValueError, IndexError):
-        await message.answer("⚠️ Format noto'g'ri. Qaytadan yuboring yoki ⬅️ Orqaga ni bosing.")
+    except (ValueError, IndexError, TypeError):
+        await message.answer("⚠️ Format noto'g'ri. Qaytadan yuboring yoki «Orqaga» deb yozing (menyu tugmalari ham ishlaydi).",
+                             reply_markup=K([B("⬅️ Orqaga", d.get("back") or f"pr:ed:{tid}")]))
         return
     _save(uid, tid, p)
     await state.clear()
@@ -652,33 +843,38 @@ async def _confirm(cb, state, uid, tid, t, p, pv, ctx) -> None:
         ptsdb.drop_pending(uid, tid)
         await state.clear()
         await cb.answer("✅ Tasdiqlandi")
-        await show(cb, f"✅ <b>Match {ctx['mnum']:02d}</b> tasdiqlandi va saqlandi. Postlar tayyorlanyapti…",
+        await show(cb, f"✅ <b>Match {_mlab(tid, ctx['mnum'])}</b> tasdiqlandi va saqlandi. Postlar tayyorlanyapti…",
                    K([B("🏆 Turnirga qaytish", f"pt:open:{tid}", "primary")]))
-        await _posters(cb.message, tid, t)
+        await _posters(cb.message, tid, t, ctx["mnum"])
     finally:
         _busy.discard(uid)
 
 
-async def _posters(message: Message, tid: int, t) -> None:
-    """Overall Standings + Top 5 Fraggers postlari (matnli zaxira bilan)."""
+async def _posters(message: Message, tid: int, t, mnum: int) -> None:
+    """Overall Standings + Top 5 Fraggers: ikkalasi BIR VAQTDA (albom), «3/5» yozuvi bilan."""
     week, day = _wd(tid)
+    ml = _mlab(tid, mnum)
     stand = ptsdb.standings_of(tid)
     frag = ptsdb.top_fraggers(tid, 5)
     try:
-        img1 = await asyncio.to_thread(ptsrender.render_overall_poster, t["title"], t["host"], stand, week, day)
-        img2 = await asyncio.to_thread(ptsrender.render_fraggers_poster, t["title"], t["host"], frag, week, day)
+        img1 = await asyncio.to_thread(ptsrender.render_overall_poster, t["title"], t["host"], stand, week, day, 25, ml)
+        img2 = await asyncio.to_thread(ptsrender.render_fraggers_poster, t["title"], t["host"], frag, week, day, ml)
     except Exception:
         logging.exception("PRO poster xatosi")
         img1 = img2 = None
-    if img1:
-        await message.answer_photo(BufferedInputFile(img1, "overall_standings.png"), caption="🏆 Overall Standings")
+    if img1 and img2:
+        try:
+            await message.answer_media_group([
+                InputMediaPhoto(media=BufferedInputFile(img1, "overall_standings.png"), caption=f"🏆 Overall Standings · {ml}"),
+                InputMediaPhoto(media=BufferedInputFile(img2, "top5_fraggers.jpg"), caption=f"🔫 Top 5 Fraggers · {ml}"),
+            ])
+        except Exception:
+            logging.exception("PRO albom yuborilmadi, alohida yuboriladi")
+            await message.answer_photo(BufferedInputFile(img1, "overall_standings.png"), caption="🏆 Overall Standings")
+            await message.answer_photo(BufferedInputFile(img2, "top5_fraggers.jpg"), caption="🔫 Top 5 Fraggers")
     else:
         lines = ["🏆 <b>OVERALL STANDINGS</b>"] + [f"{r['pos']}. {e(r['name'])} — {r['tt']}" for r in stand]
-        await message.answer("\n".join(lines))
-    if img2:
-        await message.answer_photo(BufferedInputFile(img2, "top5_fraggers.png"), caption="🔫 Top 5 Fraggers")
-    else:
-        lines = ["🔫 <b>TOP 5 FRAGGERS</b>"] + [f"{i}. {e(r['name'])} — {r['kills']}" for i, r in enumerate(frag, 1)]
+        lines += ["", "🔫 <b>TOP 5 FRAGGERS</b>"] + [f"{i}. {e(r['name'])} — {r['kills']}" for i, r in enumerate(frag, 1)]
         await message.answer("\n".join(lines))
     await message.answer("Postlar tayyor. Kerak bo'lsa nik/killni «♻️ Match almashtirish» orqali to'g'rilash mumkin.",
                          reply_markup=K([B("🏆 Turnirga qaytish", f"pt:open:{tid}", "primary")]))

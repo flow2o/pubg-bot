@@ -332,6 +332,22 @@ def save_pending(uid: int, tid: int, obj: dict) -> None:
     conn.commit()
 
 
+def find_collect(uid: int, minutes: int = 45):
+    """Foydalanuvchining rasm yig'ish bosqichidagi (yaqinda faol) pending'i: (tid, data) yoki None."""
+    import json
+    row = conn.execute(
+        "SELECT tid, data FROM t_pending WHERE user_id=? AND updated > datetime('now', ?) ORDER BY updated DESC",
+        (uid, f"-{int(minutes)} minutes")).fetchall()
+    for r in row:
+        try:
+            d = json.loads(r["data"])
+        except ValueError:
+            continue
+        if d.get("stage") == "collect":
+            return r["tid"], d
+    return None
+
+
 def load_pending(uid: int, tid: int):
     import json
     row = conn.execute("SELECT data FROM t_pending WHERE user_id=? AND tid=?", (uid, tid)).fetchone()

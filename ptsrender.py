@@ -311,18 +311,18 @@ def _navy_canvas(W: int, H: int):
 
 def wd_label(week, day) -> str:
     parts = []
-    if week not in (None, "", 0):
+    if week not in (None, ""):
         parts.append(f"Week {int(week):02d}")
-    if day not in (None, "", 0):
+    if day not in (None, ""):
         parts.append(f"Day {int(day):02d}")
     return "  ·  ".join(parts)
 
 
-def _poster_header(d, W: int, title: str, host: str, label_text: str, week=None, day=None):
+def _poster_header(d, W: int, title: str, host: str, label_text: str, week=None, day=None, mlabel=None):
     _draw_fb(d, (W / 2, 70), "FLOW HOST", 34, (190, 215, 255), anchor="m")
     size = _fit_size(title.upper(), W - 260, 104, 40)
     _draw_fb(d, (W / 2, 175), title.upper(), size, NEON, anchor="m")
-    wd = wd_label(week, day)
+    wd = "  ·  ".join(x for x in (wd_label(week, day), mlabel) if x)
     if wd:
         _draw_fb(d, (W - 60, 60), wd, 34, "white", anchor="r")
     if host:
@@ -330,7 +330,7 @@ def _poster_header(d, W: int, title: str, host: str, label_text: str, week=None,
     _draw_fb(d, (W / 2, 275), "–  " + "  ".join(label_text) + "  –", 38, "white", anchor="m")
 
 
-def render_overall_poster(title: str, host: str, rows, week=None, day=None, max_rows: int = 25):
+def render_overall_poster(title: str, host: str, rows, week=None, day=None, max_rows: int = 25, mlabel=None):
     """FLOW HOST - OVERALL STANDINGS. rows: ptscalc.standings() natijasi. POS | TEAM NAME | MP | CD | PP | KP | TT."""
     if not PIL_OK:
         return None
@@ -340,7 +340,7 @@ def render_overall_poster(title: str, host: str, rows, week=None, day=None, max_
     W, row_h, top = 2000 if two else 1300, 80, 360
     H = top + 70 + row_h * max(per, 1) + 130
     img, d = _navy_canvas(W, H)
-    _poster_header(d, W, title, host, "OVERALL STANDINGS", week, day)
+    _poster_header(d, W, title, host, "OVERALL STANDINGS", week, day, mlabel)
     col_w = (W - 180) // 2 if two else W - 120
     for c in range(2 if two else 1):
         chunk = rows[c * per:(c + 1) * per]
@@ -374,7 +374,7 @@ def render_overall_poster(title: str, host: str, rows, week=None, day=None, max_
     return buf.getvalue()
 
 
-def render_fraggers_poster(title: str, host: str, players, week=None, day=None):
+def render_fraggers_poster_navy(title: str, host: str, players, week=None, day=None, mlabel=None):
     """FLOW HOST - TOP 5 FRAGGERS. players: [{name, kills}] (eng ko'pidan). 5 ta karta: rank, nik, kill."""
     if not PIL_OK:
         return None
@@ -382,7 +382,7 @@ def render_fraggers_poster(title: str, host: str, players, week=None, day=None):
     n = max(len(players), 1)
     W, H = 1800, 1250
     img, d = _navy_canvas(W, H)
-    _poster_header(d, W, title, host, f"TOP {len(players) or 5} FRAGGERS", week, day)
+    _poster_header(d, W, title, host, f"TOP {len(players) or 5} FRAGGERS", week, day, mlabel)
     gap = 28
     cw = (W - 120 - gap * (n - 1)) // n
     top = 400
@@ -414,3 +414,155 @@ def render_fraggers_poster(title: str, host: str, players, week=None, day=None):
     buf = io.BytesIO()
     img.save(buf, "PNG")
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------------------------
+# Top 5 Fraggers: tayyor qolip (ocr_assets/top5-template.jpg) ustiga yozish (veb-generator dizayni)
+# ---------------------------------------------------------------------------------------------
+_TPL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ocr_assets", "top5-template.jpg")
+_FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+
+
+def _tpl_font(kind: str, size: int):
+    """kind: anton | mont (ExtraBold). Topilmasa DejaVu Bold."""
+    from PIL import ImageFont
+    size = max(int(size), 8)
+    try:
+        if kind == "anton":
+            return ImageFont.truetype(os.path.join(_FONT_DIR, "Anton-Regular.ttf"), size)
+        f = ImageFont.truetype(os.path.join(_FONT_DIR, "Montserrat-VF.ttf"), size)
+        try:
+            f.set_variation_by_axes([800])
+        except Exception:
+            pass
+        return f
+    except OSError:
+        return _font(_BOLD, size)
+
+
+def _tpl_chain(kind: str, size: int):
+    return [_tpl_font(kind, size)] + list(_fallback_chain(size, True))
+
+
+def _tpl_width(text: str, kind: str, size: int) -> float:
+    return sum(f.getlength(t) for f, t in _runs(text, _tpl_chain(kind, size)))
+
+
+def _tpl_fit(text: str, kind: str, size: int, max_w: float, min_size: int = 14) -> int:
+    while size > min_size and _tpl_width(text, kind, size) > max_w:
+        size -= 1
+    return size
+
+
+def _tpl_text(img, text: str, cx: float, cy: float, size: int, max_w: float, kind="mont", fill=(255, 255, 255),
+              rotate=False, glow=False, align="m", fill_grad=None, stroke=None):
+    """Matnni (kerak bo'lsa kichraytirib) markaz/chap/o'ngga joylaydi; rotate=True: pastdan yuqoriga."""
+    from PIL import Image, ImageDraw, ImageFilter
+    text = (text or "").strip()
+    if not text:
+        return
+    size = _tpl_fit(text, kind, size, max_w)
+    chain = _tpl_chain(kind, size)
+    runs = _runs(text, chain)
+    tw = int(sum(f.getlength(t) for f, t in runs)) + 8
+    th = int(size * 1.6)
+    pad = int(size * 0.5)
+    layer = Image.new("RGBA", (tw + pad * 2, th + pad * 2), (0, 0, 0, 0))
+    mask = Image.new("L", layer.size, 0)
+    ld = ImageDraw.Draw(mask)
+    x = pad + 4
+    for f, t in runs:
+        ld.text((x, pad + th / 2), t, font=f, fill=255, anchor="lm")
+        x += f.getlength(t)
+    if stroke:
+        sm = Image.new("L", layer.size, 0)
+        sd = ImageDraw.Draw(sm)
+        x = pad + 4
+        for f, t in runs:
+            sd.text((x, pad + th / 2), t, font=f, fill=255, anchor="lm", stroke_width=max(2, int(size * 0.05)))
+            x += f.getlength(t)
+        so = Image.new("RGBA", layer.size, stroke)
+        layer.paste(so, (0, 0), sm)
+    if glow:
+        sh = mask.filter(ImageFilter.GaussianBlur(size * 0.1)).point(lambda v: int(v * 0.45))
+        sh_layer = Image.new("RGBA", layer.size, (0, 15, 60, 255))
+        layer.paste(sh_layer, (0, int(size * 0.05)), sh)
+    if fill_grad:
+        grad = Image.new("RGBA", layer.size)
+        gd = ImageDraw.Draw(grad)
+        y0, y1 = pad + th / 2 - size * 0.45, pad + th / 2 + size * 0.45
+        for yy in range(layer.size[1]):
+            k = min(1, max(0, (yy - y0) / max(1, y1 - y0)))
+            col = tuple(int(fill_grad[0][i] + (fill_grad[1][i] - fill_grad[0][i]) * k) for i in range(3)) + (255,)
+            gd.line([(0, yy), (layer.size[0], yy)], fill=col)
+        layer.paste(grad, (0, 0), mask)
+    else:
+        layer.paste(Image.new("RGBA", layer.size, tuple(fill) + (255,)), (0, 0), mask)
+    if rotate:
+        layer = layer.rotate(90, expand=True)
+    lw, lh = layer.size
+    if align == "l" and not rotate:
+        px, py = int(cx - pad - 4), int(cy - lh / 2)
+    elif align == "r" and not rotate:
+        px, py = int(cx - lw + pad + 4), int(cy - lh / 2)
+    else:
+        px, py = int(cx - lw / 2), int(cy - lh / 2)
+    img.alpha_composite(layer, (max(px, 0), max(py, 0))) if px >= 0 and py >= 0 else img.paste(layer, (px, py), layer)
+
+
+def render_fraggers_poster(title: str, host: str, players, week=None, day=None, mlabel=None, style: str = "template",
+                           left_text: str = "", right_text: str = ""):
+    """Top 5 Fraggers posteri. Standart: tayyor qolip ustiga (veb-generatordagi kabi). style='navy' — eski dizayn."""
+    if style == "navy" or not os.path.exists(_TPL_PATH):
+        return render_fraggers_poster_navy(title, host, players, week, day, mlabel)
+    from PIL import Image
+    import io
+    img = Image.open(_TPL_PATH).convert("RGBA")
+    W, H = img.size
+    NAVY = (10, 68, 130)
+    # yuqori qism: tashkilotchi, sarlavha (2 qatorli gradient), Week/Day
+    _tpl_text(img, (host or "").upper(), 0.49 * W, 0.027 * H, int(0.027 * W), 0.30 * W, "mont")
+    wd = wd_label(week, day)
+    if wd:
+        _tpl_text(img, wd.upper().replace("  ·  ", " · "), 0.88 * W, 0.022 * H, int(0.024 * W), 0.20 * W, "mont")
+    t = (title or "").strip().upper()
+    if t:
+        words = t.split()
+        lines = [t]
+        if len(words) >= 2 and len(t) > 11:
+            best, bd = 1, 10 ** 9
+            for i in range(1, len(words)):
+                dd = abs(len(" ".join(words[:i])) - len(" ".join(words[i:])))
+                if dd < bd:
+                    bd, best = dd, i
+            lines = [" ".join(words[:best]), " ".join(words[best:])]
+        max_size = int((0.15 if len(lines) == 1 else 0.108) * W)
+        size = min(_tpl_fit(ln, "anton", max_size, 0.50 * W) for ln in lines)
+        gap = size * 0.9
+        cy = 0.185 * H
+        tops = [cy] if len(lines) == 1 else [cy - gap / 2, cy + gap / 2]
+        pals = [((255, 255, 255), (185, 224, 255))] if len(lines) == 1 else [((255, 255, 255), (185, 224, 255)), ((88, 176, 255), (29, 111, 230))]
+        for ln, y, pal in zip(lines, tops, pals):
+            _tpl_text(img, ln, W / 2, y, size, 0.50 * W, "anton", glow=True, fill_grad=pal, stroke=(8, 40, 110, 217))
+    fields = [
+        {"name": (0.218, 0.791), "nw": 0.23, "k": (0.318, 0.868), "rot": False, "ks": 0.042},
+        {"name": (0.515, 0.603), "nw": 0.15, "k": (0.400, 0.457), "rot": True, "ks": 0.036},
+        {"name": (0.790, 0.603), "nw": 0.15, "k": (0.676, 0.457), "rot": True, "ks": 0.036},
+        {"name": (0.515, 0.869), "nw": 0.15, "k": (0.400, 0.723), "rot": True, "ks": 0.036},
+        {"name": (0.790, 0.869), "nw": 0.15, "k": (0.676, 0.723), "rot": True, "ks": 0.036},
+    ]
+    for i, p in enumerate(list(players)[:5]):
+        f = fields[i]
+        _tpl_text(img, str(p["name"]), f["name"][0] * W, f["name"][1] * H, int((0.029 if i == 0 else 0.0235) * W), f["nw"] * W,
+                  "mont", glow=True)
+        _tpl_text(img, str(p["kills"]), f["k"][0] * W, f["k"][1] * H, int(f["ks"] * W * 1.15), 0.04 * W, "anton", fill=NAVY,
+                  rotate=f["rot"])
+    if mlabel:
+        _tpl_text(img, f"MATCH {mlabel}", 0.5 * W, 0.955 * H, int(0.0185 * W), 0.2 * W, "mont")
+    if left_text:
+        _tpl_text(img, left_text, 0.075 * W, 0.955 * H, int(0.0185 * W), 0.34 * W, "mont", align="l")
+    if right_text:
+        _tpl_text(img, right_text, 0.925 * W, 0.955 * H, int(0.0185 * W), 0.34 * W, "mont", align="r")
+    out = io.BytesIO()
+    img.convert("RGB").save(out, "JPEG", quality=93, subsampling=0)    # PNG ~4 MB edi: sekin hostda yuborish uzoq davom etardi
+    return out.getvalue()

@@ -98,7 +98,7 @@ def _canonicalize(players: list[dict], confirmed_names: list[str]) -> None:
 
 def build_preview(pages: list[dict], ctx: dict, replace_mid: int | None = None) -> dict:
     parsed = P.merge_pages(pages)
-    roster_db = ctx["roster"]
+    roster_db = ctx["roster"] if ctx.get("use_memory") else {}   # oldingi matchlar rosteri ishlatilmaydi (o'yinchilar almashadi)
     roster_scr: dict[int, list[str]] = {}
     unslotted = []
     for b in parsed["roster"]:
@@ -133,6 +133,7 @@ def build_preview(pages: list[dict], ctx: dict, replace_mid: int | None = None) 
     }
     if pv["no_roster"]:
         pv["warnings"].append("Roster (slotlar) topilmadi: jamoa slotlarini «Tahrirlash» orqali tanlang.")
+    eliminate(pv, ctx)
     refresh(pv, ctx)
     return pv
 
@@ -220,7 +221,7 @@ def set_slot(pv, ctx, ti: int, slot: int | None):
     t = pv["teams"][ti]
     t["slot"], t["slot_auto"] = slot, False
     if slot is not None:                   # shu slotga tegishli tasdiqlangan nik bo'lsa moslab beramiz
-        conf = ctx["roster"].get(slot)
+        conf = ctx["roster"].get(slot) if ctx.get("use_memory") else None
         if conf:
             _canonicalize(t["players"], conf)
         for k, other in enumerate(pv["teams"]):
@@ -264,6 +265,30 @@ def remove_player(pv, ctx, ti: int, pi: int):
     return refresh(pv, ctx)
 
 
+def add_manual_team(pv, ctx, slot: int, place: int, kills: int):
+    """Rasmdan o'qilmagan jamoani qo'lda qo'shish: faqat jamoa killi ma'lum (o'yinchilar bo'lmaydi).
+    «manual» o'yinchi Top Fraggers ga kirmaydi, jamoa kiliga esa qo'shiladi."""
+    pv["teams"].append({"place": int(place), "place_ok": True, "slot": int(slot), "slot_auto": False,
+                        "slot_cands": [], "crown": False,
+                        "players": [{"name": f"Jamoa {slot} (qo'lda)", "kills": max(0, int(kills)), "ok": True,
+                                     "note": "", "conf": 100.0, "edited": True, "canon": False,
+                                     "clipped": False, "manual": True}]})
+    return refresh(pv, ctx)
+
+
+def free_slots(pv, ctx) -> list[dict]:
+    used = {t["slot"] for t in pv["teams"] if t["slot"] is not None}
+    return [t for t in ctx["teams"] if t["slot"] not in used]
+
+
+def eliminate(pv, ctx) -> None:
+    """Bitta jamoa slotsiz va bitta slot bo'sh qolsa - ikkalasi bir-biriga tegishli."""
+    un = [t for t in pv["teams"] if t["slot"] is None]
+    fr = free_slots(pv, ctx)
+    if len(un) == 1 and len(fr) == 1 and not pv.get("no_roster"):
+        un[0]["slot"], un[0]["slot_auto"] = fr[0]["slot"], True
+
+
 def remove_team(pv, ctx, ti: int):
     del pv["teams"][ti]
     return refresh(pv, ctx)
@@ -299,7 +324,7 @@ def entries(pv: dict, ctx: dict) -> list[tuple[int, int, int]]:
 
 
 def player_rows(pv: dict) -> list[tuple[int, str, int]]:
-    return [(t["slot"], p["name"], p["kills"]) for t in pv["teams"] for p in t["players"]]
+    return [(t["slot"], p["name"], p["kills"]) for t in pv["teams"] for p in t["players"] if not p.get("manual")]
 
 
 def projected(pv: dict, ctx: dict) -> tuple[list[dict], list[dict]]:
@@ -334,7 +359,7 @@ def commit_data(pv: dict, ctx: dict) -> dict:
     roster = {}
     for t in pv["teams"]:
         names = [p["name"] for p in t["players"]]
-        roster[t["slot"]] = merge_roster_names(ctx["roster"].get(t["slot"], []), names)
+        roster[t["slot"]] = names
     return {"entries": entries(pv, ctx), "players": player_rows(pv), "roster": roster}
 
 
@@ -346,71 +371,104 @@ def _pre(lines: list[str]) -> str:
     return "<pre>" + escape("\n".join(lines)) + "</pre>"
 
 
-def format_report(pv: dict, ctx: dict) -> list[str]:
-    """Hostga preview: bir nechta xabar (har biri < 3800 belgi)."""
-    n = pv["mnum"]
-    msgs = []
-    head = [f"📊 <b>FLOW HOST — MATCH {n:02d}</b>",
-            "<i>Bu hali rasmiy natija emas: tasdiqlashdan oldingi ko'rinish.</i>", ""]
-    rows = match_table(pv, ctx)
-    lines = ["JAMOALAR NATIJASI", "Top Slot Kill PP KP TT"]
-    for r in rows:
-        lines.append(f"{r['place']:>3} {r['slot'] if r['slot'] is not None else '??':>4} {r['kills']:>4} "
-                     f"{r['pp']:>2} {r['kp']:>2} {r['tt']:>2}")
-    unresolved = [t for t in pv["teams"] if team_kills(t) is None or t["place"] is None]
-    for t in unresolved:
-        lines.append(f"{t['place'] or '??':>3} {t['slot'] if t['slot'] is not None else '??':>4}  — to'liq emas")
-    stand, frag = projected(pv, ctx)
-    msgs.append("\n".join(head) + _pre(lines))
+def _team_name(ctx, slot):
+    t = ctx["by_slot"].get(slot) if slot is not None else None
+    return t["name"] if t else None
 
-    fl = ["🏆 <b>TOP 5 FRAGGERS (turnir bo'yicha)</b>"]
-    for i, f in enumerate(frag, 1):
-        fl.append(f"{i}. {escape(f['name'])} — {f['kills']} kill")
-    if not frag:
-        fl.append("Hali kill yo'q.")
-    teams_txt = ["", "<b>O'YINCHILAR NATIJASI</b>"]
-    for t in sorted(pv["teams"], key=lambda t: (t["place"] is None, t["place"] or 0)):
-        lab = f"Slot {t['slot']:02d}" if t["slot"] is not None else "Slot ❓"
-        pl = f"Top {t['place']}" if t["place"] else "Top ❓"
-        teams_txt.append(f"\n<b>{pl} · {lab}</b>")
+
+def problems(pv: dict, ctx: dict) -> list[str]:
+    """Qisqa muammolar ro'yxati (guruhlangan)."""
+    out = []
+    no_slot = [t for t in pv["teams"] if t["slot"] is None]
+    if no_slot:
+        out.append("⛔ Slot aniqlanmagan: " + ", ".join(f"Top {t['place'] or '?'}" for t in no_slot))
+    for x in pv.get("issues", []):
+        if x["sev"] == "err" and "Aniqlanmadi" not in x["msg"]:
+            out.append("⛔ " + escape(x["msg"]))
+    bad_n = sum(1 for x in pv.get("issues", []) if "nik shubhali" in x["msg"])
+    bad_k = sum(1 for x in pv.get("issues", []) if "shubhali (" in x["msg"])
+    if bad_k:
+        out.append(f"⚠️ Shubhali kill: {bad_k} ta")
+    if bad_n:
+        out.append(f"⚠️ Shubhali nik: {bad_n} ta (kill va jamoa to'g'ri bo'lsa, tasdiqlash mumkin)")
+    gaps = [x["msg"] for x in pv.get("issues", []) if x["msg"].startswith("Topilmagan o'rinlar")]
+    out += ["⚠️ " + escape(g) for g in gaps]
+    for w in pv.get("warnings", [])[:4]:
+        out.append("⚠️ " + escape(w))
+    return out[:12]
+
+
+def format_report(pv: dict, ctx: dict, section: str = "main", total: int | None = None) -> list[str]:
+    """Hostga preview. section: main (jamoalar + fraggerlar + muammolar) | players | overall."""
+    n = pv["mnum"]
+    mlab = f"{n}/{total}" if total else f"{n:02d}"
+    head = f"📊 <b>MATCH {mlab} — PREVIEW</b>\n<i>Hali rasmiy emas: tasdiqlagandan keyin yoziladi.</i>\n\n"
+    if section == "players":
+        lines = []
+        for t in sorted(pv["teams"], key=lambda t: (t["place"] is None, t["place"] or 0)):
+            nm = _team_name(ctx, t["slot"]) or "❓ slot yo'q"
+            lines.append(f"\n<b>Top {t['place'] or '?'} · {escape(nm)}</b>")
+            for p in t["players"]:
+                k = "❓" if p["kills"] is None else str(p["kills"])
+                lines.append(f"• {escape(p['name'])} — {k}{' ⚠️' if (p['kills'] is None or not p['ok']) else ''}")
+        return _chunks(head + "<b>O'YINCHILAR</b>", lines)
+    stand, frag = projected(pv, ctx)
+    if section == "overall":
+        sl = ["POS TEAM            MP CD PP KP TT"]
+        for r in stand[:25]:
+            sl.append(f"{r['pos']:>3} {r['name'][:15]:<15} {r['mp']:>3} {r['cd']:>2} {r['pp']:>2} {r['kp']:>2} {r['tt']:>2}")
+        return [head + "🏆 <b>OVERALL (shu match bilan)</b>" + _pre(sl)]
+
+    st = pv["stats"]
+    rows = match_table(pv, ctx)
+    lines = ["Top Jamoa              Kill PP KP TT"]
+    for r in rows:
+        nm = r["name"] if r["slot"] is not None and r["name"] != "?" else "❓ slot yo'q"
+        lines.append(f"{r['place']:>3} {nm[:18]:<18} {r['kills']:>4} {r['pp']:>2} {r['kp']:>2} {r['tt']:>2}")
+    for t in pv["teams"]:
+        if team_kills(t) is None or t["place"] is None:
+            lines.append(f"{t['place'] or '??':>3} {'❓ to`liq emas':<18}")
+    txt = head
+    txt += f"📷 Rasmlar: <b>{st['screens']}</b> ta (jamoa ro'yxati {st['rosters']}, natija {st['results']}) · " \
+           f"jamoa: <b>{st['teams']}</b> · o'yinchi: <b>{st['players']}</b>\n"
+    txt += "\n<b>JAMOALAR</b>" + _pre(lines)
+
+    # shu matchning eng ko'p kill qilganlari
+    pl = []
+    for t in pv["teams"]:
         for p in t["players"]:
-            k = "❓" if p["kills"] is None else str(p["kills"])
-            mark = " ⚠️" if (p["kills"] is None or not p["ok"]) else ""
-            teams_txt.append(f"• {escape(p['name'])} — {k}{mark}")
-    body = "\n".join(fl)
-    chunk = body
-    for line in teams_txt:
+            if p["kills"] and not p.get("manual"):
+                pl.append((p["kills"], t["place"] or 99, p["name"], _team_name(ctx, t["slot"]) or "❓"))
+    pl.sort(key=lambda x: (-x[0], x[1], x[2].casefold()))
+    txt += "\n🔫 <b>Eng ko'p kill (shu match)</b>\n"
+    for i, (k, _, nm, tm) in enumerate(pl[:5], 1):
+        txt += f"{i}. {escape(nm)} — <b>{k}</b> kill · {escape(tm)}\n"
+    if not pl:
+        txt += "Hali kill yo'q.\n"
+    if ctx["results"] or ctx["players"]:
+        txt += "\n🏆 <b>Turnir bo'yicha Top 5</b> (shu match bilan)\n"
+        for i, f in enumerate(frag, 1):
+            txt += f"{i}. {escape(f['name'])} — {f['kills']}\n"
+
+    miss = [t for t in ctx["teams"] if t["slot"] not in {x["slot"] for x in pv["teams"] if x["slot"] is not None}]
+    if miss and not pv.get("no_roster"):
+        txt += "\n📭 <b>Rasmda topilmagan slotlar:</b> " + ", ".join(
+            f"{t['slot']}" for t in miss[:30]) + "\n<i>Rasmini qo'shing yoki «✏️ Tahrirlash → ➕ Jamoa» bilan qo'lda kiriting.</i>\n"
+    pr = problems(pv, ctx)
+    txt += "\n" + ("\n".join(pr) if pr else "") 
+    txt += "\n\n" + ("✅ <b>Hammasi tayyor — tasdiqlashingiz mumkin.</b>" if ready(pv)
+                       else "⛔ <b>Xatolar tuzatilmaguncha tasdiqlab bo'lmaydi.</b>")
+    return [txt[:4000]]
+
+
+def _chunks(head: str, lines: list[str]) -> list[str]:
+    msgs, chunk = [], head
+    for line in lines:
         if len(chunk) + len(line) + 1 > 3700:
             msgs.append(chunk)
             chunk = ""
-        chunk += ("\n" if chunk else "") + line
+        chunk += "\n" + line
     msgs.append(chunk)
-
-    st = pv["stats"]
-    sl = ["OVERALL STANDINGS (shu match bilan)", "POS TEAM            MP CD PP KP TT"]
-    for r in stand[:25]:
-        sl.append(f"{r['pos']:>3} {r['name'][:15]:<15} {r['mp']:>3} {r['cd']:>2} {r['pp']:>2} {r['kp']:>2} {r['tt']:>2}")
-    ocr = [
-        "", "<b>OCR TEKSHIRUVI</b>",
-        f"• Screenshotlar: {st['screens']} ta (roster {st['rosters']}, natija {st['results']})",
-        f"• Aniqlangan jamoalar: {st['teams']}",
-        f"• Aniqlangan o'yinchilar: {st['players']}",
-        f"• Shubhali niklar: {st['bad_names']}",
-        f"• Shubhali kill qiymatlari: {st['bad_kills']}",
-        f"• Takrorlangan screenshotlar: {st['duplicates']}",
-    ]
-    iss = pv.get("issues", [])
-    if iss:
-        ocr.append("\n<b>Tekshirish kerak:</b>")
-        for x in iss[:14]:
-            ocr.append(("⛔ " if x["sev"] == "err" else "⚠️ ") + escape(x["msg"], quote=False))
-        if len(iss) > 14:
-            ocr.append(f"… yana {len(iss) - 14} ta")
-    for w in pv.get("warnings", [])[:6]:
-        ocr.append("⚠️ " + escape(w, quote=False))
-    ocr.append("\n" + ("✅ Hammasi tayyor — tasdiqlashingiz mumkin." if ready(pv)
-                       else "⛔ Xatolar tuzatilmaguncha tasdiqlab bo'lmaydi."))
-    msgs.append(_pre(sl) + "\n".join(ocr))
     return msgs
 
 

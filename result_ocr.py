@@ -49,6 +49,7 @@ WORKERS = max(1, min(4, os.cpu_count() or 1))
 _pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="ocr")
 
 # Nik uchun til to'plamlari: avval 'eng', ishonch past bo'lsa qolganlari sinaladi.
+WEAK_CONF = 35          # shundan past ishonchli nik qatorlarigina boshqa yozuvlarda (rus/xitoy/fransuz) qayta o'qiladi
 NAME_LANGS = ("eng", "eng+rus", "chi_sim+eng", "fra+eng")
 _AVAILABLE_LANGS: set[str] | None = None
 _name_cache: dict[str, tuple[str, float]] = {}
@@ -647,6 +648,96 @@ def read_name(timg: np.ndarray) -> tuple[str, float, str]:
     return best, best_c, h
 
 
+def _stack(timgs: list[np.ndarray]):
+    """Bir nechta qator rasmini bitta uzun rasmga yig'adi. Qaytaradi (rasm, [(y0, y1)])."""
+    W = max(t.shape[1] for t in timgs)
+    gap = 60
+    spans, parts, y = [], [], 0
+    for t in timgs:
+        pad = np.full((t.shape[0], W - t.shape[1]), 255, np.uint8)
+        parts.append(np.hstack([t, pad]))
+        spans.append((y, y + t.shape[0]))
+        parts.append(np.full((gap, W), 255, np.uint8))
+        y += t.shape[0] + gap
+    return np.vstack(parts), spans
+
+
+def _tess_batch(timgs: list[np.ndarray], lang: str) -> list[tuple[str, float]]:
+    """Hamma qator rasmlari uchun BITTA Tesseract chaqiruvi (jarayon ochish xarajati bir marta)."""
+    big, spans = _stack(timgs)
+    d = pytesseract.image_to_data(big, lang=lang, config="--psm 6 --oem 1", output_type=Output.DICT)
+    rows = [[] for _ in timgs]
+    for i, t in enumerate(d["text"]):
+        t = (t or "").strip()
+        if not t:
+            continue
+        cy = d["top"][i] + d["height"][i] / 2
+        for k, (a, b) in enumerate(spans):
+            if a - 20 <= cy < b + 30:
+                try:
+                    cf = float(d["conf"][i])
+                except (TypeError, ValueError):
+                    cf = 0.0
+                rows[k].append((d["left"][i], t, max(cf, 0.0)))
+                break
+    out = []
+    for ws in rows:
+        if not ws:
+            out.append(("", 0.0))
+            continue
+        ws.sort()
+        wt = sum(len(t) for _, t, _ in ws)
+        out.append((" ".join(t for _, t, _ in ws), sum(c * len(t) for _, t, c in ws) / max(wt, 1)))
+    return out
+
+
+def read_names(timgs: list[np.ndarray]) -> list[tuple[str, float, str]]:
+    """read_name ning ommaviy varianti: keshdan olinadi, qolganlari bitta chaqiruvda o'qiladi,
+    ishonchi past qatorlar boshqa tillarda (har til uchun yana bitta chaqiruv) qayta o'qiladi."""
+    hs = [hashlib.sha1(t.tobytes()).hexdigest() for t in timgs]
+    res: list = [None] * len(timgs)
+    todo = []
+    with _cache_lock:
+        for i, h in enumerate(hs):
+            hit = _name_cache.get(h)
+            if hit:
+                res[i] = (hit[0], hit[1], h)
+            else:
+                todo.append(i)
+    if todo:
+        got = _tess_batch([timgs[i] for i in todo], "eng")
+        best = {i: list(g) for i, g in zip(todo, got)}
+        weak = [i for i in todo if best[i][1] < WEAK_CONF]
+        for lang in NAME_LANGS[1:]:
+            if not weak or not _usable(lang):
+                continue
+            alt = _tess_batch([timgs[i] for i in weak], lang)
+            for i, (t, c) in zip(weak, alt):
+                b, bc = best[i]
+                script_win = (_cjk(t) and not _cjk(b)) or (_cyr(t) and not _cyr(b))
+                if script_win:
+                    ok = c >= 80 and len(t) >= 3
+                else:
+                    ok = c >= bc + 15
+                if t and ok:
+                    best[i] = [t, c]
+            weak = [i for i in weak if best[i][1] < WEAK_CONF]
+        for i in todo:            # juda qisqa/bo'sh natija: bitta qatorli rejim (psm 7) aniqroq
+            if len(re.sub(r"\W", "", best[i][0])) <= 2:
+                t1, c1 = _tess_line(timgs[i], "eng")
+                if len(re.sub(r"\W", "", t1)) > len(re.sub(r"\W", "", best[i][0])) or c1 > best[i][1] + 10:
+                    best[i] = [t1, c1]
+        with _cache_lock:
+            if len(_name_cache) > _NAME_CACHE_MAX:
+                _name_cache.clear()
+            for i in todo:
+                t, c = best[i]
+                t = re.sub(r"\s+", " ", t).strip()
+                _name_cache[hs[i]] = (t, c)
+                res[i] = (t, c, hs[i])
+    return res
+
+
 # ----------------------------------------------------------------------------------------------
 # raqamni (slot / placement) o'qish
 # ----------------------------------------------------------------------------------------------
@@ -730,20 +821,25 @@ def read_screenshot(data: bytes) -> Page:
         for bi, grp in enumerate(_split_blocks(m, geos, name_left, kind)):
             jobs.append((ci, col, name_left, grp))
     # nik rasmlarini tayyorlab, parallel o'qiymiz
-    name_tasks = {}
+    keys, timgs = [], []
     for ji, (ci, col, name_left, grp) in enumerate(jobs):
         for ri, g in enumerate(grp):
             timg = _name_image(img, m, g)
             if timg is not None:
-                name_tasks[(ji, ri)] = _pool.submit(read_name, timg)
+                keys.append((ji, ri))
+                timgs.append(timg)
+    name_res = {}
+    for i in range(0, len(timgs), 24):          # har 24 qator = 1 Tesseract chaqiruvi
+        for k, r in zip(keys[i:i + 24], read_names(timgs[i:i + 24])):
+            name_res[k] = r
     plural_w = {ci: col.wp for ci, col in enumerate(cols)}
     for ji, (ci, col, name_left, grp) in enumerate(jobs):
         rows = []
         for ri, g in enumerate(grp):
             row = Row(y=(g.y0 + g.y1) // 2, clipped=g.clipped)
-            fut = name_tasks.get((ji, ri))
-            if fut is not None:
-                row.name, row.name_conf, row.crop_hash = fut.result()
+            nr = name_res.get((ji, ri))
+            if nr is not None:
+                row.name, row.name_conf, row.crop_hash = nr
             if kind == "result":
                 k, ok, note, gl = read_kills(m, col, g, plural_w[ci])
                 row.kills, row.kills_ok, row.kill_note, row.kill_glyphs = k, ok, note, gl

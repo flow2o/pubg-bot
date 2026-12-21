@@ -30,6 +30,7 @@ import guide
 import i18n
 import ai
 import backup
+import cmds
 import db
 import fix
 import keepalive
@@ -131,17 +132,7 @@ class StaleCallbackMiddleware(BaseMiddleware):
 
         bot = data["bot"]
         user = event.from_user
-        # tashxis: adminga nima kelganini bildiramiz (10 daqiqada bir marta)
-        now = time.monotonic()
-        if now - _last_error_notice.get("stale", -1e9) > 600:
-            _last_error_notice["stale"] = now
-            info = (f"message={type(msg).__name__}, inline_id={getattr(event, 'inline_message_id', None)}, "
-                    f"data={event.data}")
-            for aid in ADMIN_IDS:
-                try:
-                    await bot.send_message(aid, "ℹ️ Tugmada xabar kelmadi:\n<code>" + escape(info[:300]) + "</code>")
-                except Exception:
-                    pass
+        logging.info("Eskirgan tugma (xabar yo'q): data=%s", getattr(event, "data", None))
         fake = FallbackMessage(
             message_id=0,
             date=datetime.now(TZ),
@@ -585,7 +576,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: v16 (stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: v17.2 (stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
@@ -597,6 +588,10 @@ _last_error_notice: dict[str, float] = {}
 async def on_error(event: ErrorEvent, bot: Bot) -> bool:
     """Kutilmagan xatolarni jurnalga yozadi va adminlarga yuboradi (bir xil xato 10 daqiqada bir marta)."""
     exc = event.exception
+    if type(exc).__name__ in ("TelegramNetworkError", "ClientOSError", "ClientConnectorError", "TelegramRetryAfter") \
+            or "Connection reset" in str(exc):
+        logging.warning("Vaqtinchalik tarmoq xatosi (e'tiborsiz): %s", exc)    # aiogram o'zi qayta urinadi
+        return True
     logging.error("Kutilmagan xato", exc_info=exc)
     kind = type(exc).__name__
     text = f"{kind}: {exc}"
@@ -637,6 +632,8 @@ async def main():
     dp = Dispatcher(storage=SqliteStorage())  # holat bazada: qayta ishga tushsa ham saqlanadi
     dp.errors.register(on_error)
     # Majburiy obuna: adminlardan tashqari hamma uchun, har qanday handler'dan oldin
+    dp.message.outer_middleware(cmds.ban_guard)
+    dp.callback_query.outer_middleware(cmds.ban_guard)
     dp.callback_query.outer_middleware(StaleCallbackMiddleware())
     dp.message.outer_middleware(i18n.InboundLang())
     dp.callback_query.outer_middleware(i18n.InboundLang())
@@ -647,6 +644,7 @@ async def main():
     # Tartib muhim: avval obuna tekshiruvi, menyu va post oqimi, keyin sozlamalar va admin panel
     dp.include_router(sub.router)
     dp.include_router(pro.router)  # rasm qabul qilish (PRO holatida) OCR dan oldin
+    dp.include_router(cmds.router)  # /profil /cancel /turnirlar ... (rol bo'yicha)
     dp.include_router(router)
     dp.include_router(ai.router)
     dp.include_router(pts.router)
@@ -663,6 +661,7 @@ async def main():
     backup_task = asyncio.create_task(backup.loop(bot))
     uptime_task = asyncio.create_task(uptime.loop(bot))
     try:
+        asyncio.create_task(cmds.menu_loop(bot))  # «/» menyusi: ommaviy / host / admin
         await dp.start_polling(bot)
     finally:
         backup_task.cancel()
