@@ -299,7 +299,9 @@ async def c_ping(message: Message):
     sent = await message.answer("🏓 ...")
     rt = (time.perf_counter() - t0) * 1000
     try:
-        await sent.edit_text(f"🏓 Pong\nTelegram → bot: <b>{max(lag, 0):.0f} ms</b>\nBot → Telegram (yuborish): <b>{rt:.0f} ms</b>")
+        import ai_vision
+        ai = "yoqilgan (" + ", ".join(ai_vision.models()[:1]) + ")" if ai_vision.available() else "o'chiq (kalit yo'q) — lokal OCR"
+        await sent.edit_text(f"🏓 Pong\nTelegram → bot: <b>{max(lag, 0):.0f} ms</b>\nBot → Telegram (yuborish): <b>{rt:.0f} ms</b>\n🤖 AI ko'rish: <b>{ai}</b>")
     except Exception:
         pass
 

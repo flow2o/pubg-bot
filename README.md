@@ -199,3 +199,12 @@ Cheklovlar (halol):
 tashkilotchi (host), 2 qatorli gradient sarlavha (turnir nomi), Week/Day, 5 ta nik + kill, pastda «MATCH 3/5».
 Shriftlar: `fonts/Anton-Regular.ttf`, `fonts/Montserrat-VF.ttf` (OFL) + rus/xitoy/fransuz uchun zaxira shriftlar. Eski navy dizayn: `style="navy"`.
 Qolipni almashtirish uchun shu nomdagi rasmni (2400×2455) almashtiring; koordinatalar `render_fraggers_poster` ichida.
+
+### v18 — AI ko'rish (Gemini) bilan o'qish
+`ai_vision.py`: har screenshot Gemini'ga yuboriladi (rasmlar PARALLEL, bir match ~5–15 soniya) va `result_ocr.Page` ko'rinishida
+qaytadi — parser, preview, tahrir, tasdiqlash o'zgarmagan. Model tartibi: `gemini-3.1-flash-lite` → `gemini-3-flash-preview` → `gemini-2.5-flash`
+(429/503 da qayta urinish, so'ng keyingi model). AI ishlamasa yoki kalit bo'lmasa avtomatik lokal OCR (Tesseract).
+- Sozlash: Render → Environment → `GEMINI_API_KEY` (aistudio.google.com/apikey). Kalit GitHub'ga yozilmaydi. `AI_VISION=0` — o'chirish.
+- Modelga qat'iy qoida: nikni aynan ko'chirish, kill o'qilmasa `null` (hech qachon 0 emas), shubhali qatorlarga `unsure` — bot ularni «shubhali» deb belgilaydi.
+- `/ping` (admin) AI holatini ko'rsatadi. Testlar soxta javoblar bilan (`tests/test_ai_vision.py`); haqiqiy API sandbox'da sinalmagan.
+- Slotlar baribir lobby (jamoalar ro'yxati) rasmidan aniqlanadi.

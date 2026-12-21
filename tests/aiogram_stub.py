@@ -5,7 +5,29 @@ import types
 from unittest.mock import MagicMock
 
 
+def _aiohttp_stub():
+    try:
+        import aiohttp  # noqa: F401
+        return
+    except ImportError:
+        pass
+
+    class _Sess:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    m = types.ModuleType("aiohttp")
+    m.ClientSession = lambda *a, **k: _Sess()
+    m.ClientTimeout = lambda *a, **k: None
+    m.ClientError = type("ClientError", (Exception,), {})
+    sys.modules["aiohttp"] = m
+
+
 def install():
+    _aiohttp_stub()
     try:
         import aiogram  # noqa: F401
         return False
