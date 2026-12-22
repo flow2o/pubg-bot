@@ -15,7 +15,7 @@ import giveaway
 import hslots
 import i18n
 import referral
-from common import ADMIN_IDS, ibtn
+from common import ADMIN_IDS, home_row, ibtn
 
 router = Router()
 STATUS_ICON = {"valid": "✅", "pending": "⏳", "cancelled": "❌"}
@@ -113,6 +113,7 @@ def view(uid: int):
     for t in ready:
         rows.append([ibtn(f"🎁 Mukofotni so'rash: {t['title']}", "success", callback_data=f"nx:ref:claim:{t['id']}")])
     rows.append([ibtn("👥 Taklif qilinganlarim", callback_data="nx:ref:list:0")])
+    rows.append(home_row())
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 

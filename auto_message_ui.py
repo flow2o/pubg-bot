@@ -14,6 +14,7 @@ from aiogram.types import (BufferedInputFile, CallbackQuery, InlineKeyboardMarku
                            LinkPreviewOptions, Message, MessageEntity)
 
 import auto_message as am
+import botcfg
 import auto_message_db as adb
 import auto_message_scheduler as sched
 import auto_message_sender as sender
@@ -158,7 +159,8 @@ def v_menu(uid: int):
         [B("📊 Statistika", "am:stats"), B("📑 Shablonlar", "am:tpls")],
         [B("🕘 Admin tarixi", "am:aud"), B("⚙️ Sozlamalar", "am:set")],
     ]
-    return text, KB(rows, back="adm:menu")
+    rows.append([B("⬅️ Admin panel", "nx:ap"), B("🏠 Asosiy menyu", "nx:home")])
+    return text, KB(rows)
 
 
 def v_jobs(uid: int, page: int):
@@ -466,6 +468,20 @@ async def cmd_avto(message: Message, state: FSMContext):
     await state.clear()
     text, kb = v_menu(message.from_user.id)
     await message.answer(text, reply_markup=kb)
+
+
+@router.message(botcfg.Btn("automsg"))
+async def btn_avto(message: Message, state: FSMContext):
+    """Asosiy menyudagi «📢 AVTO XABAR» tugmasi."""
+    await state.clear()
+    text, kb = v_menu(message.from_user.id)
+    await message.answer(text, reply_markup=kb)
+
+
+@deny_router.message(botcfg.Btn("automsg"))
+async def btn_avto_denied(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer("Sizda AVTO XABAR bo'limiga ruxsat yo'q.")
 
 
 @deny_router.callback_query(F.data.startswith("am:"))

@@ -27,7 +27,7 @@ router = Router()
 # «/» menyusi (rol bo'yicha)
 # ---------------------------------------------------------------------------------------------
 
-PUBLIC = [("start", "Boshlash"), ("menu", "Asosiy menyu"), ("lang", "Tilni tanlash"), ("profil", "Mening profilim"),
+PUBLIC = [("start", "Boshlash"), ("menu", "Asosiy menyu"), ("back", "Orqaga"), ("lang", "Tilni tanlash"), ("profil", "Mening profilim"),
           ("cancel", "Joriy amalni bekor qilish"), ("dizayn", "Dizaynlar"), ("id", "Mening ID raqamim")]
 HOST = [("turnirlar", "Mening turnirlarim"), ("natija", "Oxirgi turnir: Overall"), ("fraggers", "Oxirgi turnir: Top 5 fragger"),
         ("match", "Matchni qayta hisoblash"), ("screenshot", "Screenshot orqali rez va fraggers"),
@@ -36,7 +36,7 @@ ADMIN = [("stats", "Statistika"), ("broadcast", "Xabar yuborish"), ("ban", "Blok
          ("pro", "PRO ruxsatlari"), ("logs", "Xatolar tarixi"), ("ping", "Bot tezligi"), ("tugma", "Tugmalarni tahrirlash"),
          ("backup", "Zaxira nusxa"), ("version", "Versiya"), ("hosts", "Hostlar ro'yxati"), ("addhost", "Host qo'shish"),
          ("delhost", "Host o'chirish"), ("addadmin", "Admin qo'shish"), ("deladmin", "Admin o'chirish"),
-         ("settext", "Matnni o'zgartirish")]
+         ("settext", "Matnni o'zgartirish"), ("avto", "AVTO XABAR")]
 
 
 def _cmds(rows):
@@ -127,6 +127,21 @@ async def c_profile(message: Message):
     """Profil: menyudagi 👤 PROFIL bilan bir xil (bitta joyda)."""
     import menu_ui
     await message.answer(menu_ui.profile_text(message.from_user.id), reply_markup=menu_ui.profile_kb())
+
+
+@router.message(Command("back", "orqaga"))
+async def c_back(message: Message, state: FSMContext):
+    """Bir qadam orqaga: ochiq amal bo'lsa uni yopadi va bo'lim menyusiga qaytaradi, bo'lim menyusida bo'lsa asosiy menyuga."""
+    uid = message.from_user.id
+    had = bool(await state.get_state())
+    await state.clear()
+    row = db.conn.execute("SELECT menu_section FROM users WHERE id=?", (uid,)).fetchone()
+    if had and row and row["menu_section"] == "host" and common.is_host(uid):
+        import botcfg
+        await botcfg.send(message, "host_intro", reply_markup=common.host_kb(uid), lang=i18n.lang_of(uid))
+        return
+    common.set_section(uid, "main")
+    await message.answer("🏠 Asosiy menyu", reply_markup=common.community_kb(uid))
 
 
 @router.message(Command("menu"))
@@ -276,6 +291,12 @@ async def c_pro(message: Message):
     parts = (message.text or "").split()
     raw = db.get_text("pro_users", "")
     ids = [x for x in raw.replace(" ", "").split(",") if x]
+    if len(parts) == 2 and parts[1].lower() in ("open", "close"):
+        import pts
+        pts.set_pro_open(parts[1].lower() == "open", message.from_user.id)
+        await message.answer("✅ Screenshot rez hamma hostlar uchun <b>ochildi</b>." if parts[1].lower() == "open"
+                             else "✅ Screenshot rez <b>yopildi</b>: faqat admin va PRO ro'yxati.")
+        return
     if len(parts) >= 3 and parts[1].lower() in ("add", "del") and parts[2].lstrip("-").isdigit():
         if parts[1].lower() == "add" and parts[2] not in ids:
             ids.append(parts[2])
@@ -285,7 +306,8 @@ async def c_pro(message: Message):
         await message.answer("✅ Saqlandi.")
         return
     await message.answer("🤖 <b>PRO ruxsatlari</b>\n" + (", ".join(f"<code>{i}</code>" for i in ids) or "ro'yxat bo'sh") +
-                         "\n\n<code>/pro add 123456789</code>\n<code>/pro del 123456789</code>")
+                         "\n\nHolat: " + ("✅ hamma hostlar uchun ochiq" if __import__("pts").pro_beta() else "⛔ yopiq (faqat ro'yxat)") +
+                         "\n<code>/pro open</code> · <code>/pro close</code>\n<code>/pro add 123456789</code>\n<code>/pro del 123456789</code>")
 
 
 @router.message(Command("logs"), AdminOnly())
@@ -302,7 +324,9 @@ async def c_ping(message: Message):
     sent = await message.answer("🏓 ...")
     rt = (time.perf_counter() - t0) * 1000
     try:
-        await sent.edit_text(f"🏓 Pong\nTelegram → bot: <b>{max(lag, 0):.0f} ms</b>\nBot → Telegram (yuborish): <b>{rt:.0f} ms</b>")
+        import ai_vision
+        ai = "yoqilgan (" + ", ".join(ai_vision.models()[:1]) + ")" if ai_vision.available() else "o'chiq (kalit yo'q), lokal OCR"
+        await sent.edit_text(f"🏓 Pong\nTelegram → bot: <b>{max(lag, 0):.0f} ms</b>\nBot → Telegram (yuborish): <b>{rt:.0f} ms</b>\n🤖 AI ko'rish: <b>{ai}</b>")
     except Exception:
         pass
 

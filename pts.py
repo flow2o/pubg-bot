@@ -33,13 +33,19 @@ from datetime import date
 from common import TZ
 from datetime import datetime
 
-BETA_END = date(2026, 12, 27)
-PRO_NOTE = ("\n\n🎁 <b>PRO beta:</b> 20-dekabrdan 27-dekabrgacha PRO (rasmdan avtomatik o'qish) "
-            "hamma hostlar uchun <b>bepul</b>. 27-dekabrdan keyin faqat ruxsat berilganlar uchun.")
+PRO_NOTE = ("\n\n🎁 <b>PRO:</b> hozircha screenshot orqali rez (rasmdan avtomatik o'qish) "
+            "hamma hostlar uchun <b>ochiq va bepul</b>.")
 
 
 def pro_beta() -> bool:
-    return datetime.now(TZ).date() <= BETA_END
+    """Screenshot orqali rez bo'limi hamma hostlar uchun ochiqmi (admin paneldan yoqiladi/o'chiriladi). Standart: ochiq."""
+    import botcfg
+    return botcfg.cfg("pro_open", "1") == "1"
+
+
+def set_pro_open(on: bool, admin_id: int | None = None) -> None:
+    import botcfg
+    botcfg.set_raw("cfg:pro_open", "1" if on else "0", admin_id)
 
 
 def pro_allowed(uid: int) -> bool:

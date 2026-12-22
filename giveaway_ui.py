@@ -17,7 +17,7 @@ import giveaway as gw
 import i18n
 import notifier
 import perms
-from common import ADMIN_IDS, NOT_SPECIAL, ibtn, is_admin, rich
+from common import ADMIN_IDS, NOT_SPECIAL, home_row, ibtn, is_admin, rich
 
 router = Router()
 MAX_CHANNELS = 5
@@ -30,6 +30,7 @@ class GWC(StatesGroup):
     media = State()
     channels = State()
     chat = State()
+    channel = State()
     ends = State()
     winners = State()
     post = State()
@@ -41,27 +42,19 @@ class GWE(StatesGroup):
     value = State()
 
 
-STEPS = ["title", "desc", "prize", "media", "channels", "chat", "ends", "winners", "post", "button", "preview"]
-OPTIONAL = {"desc", "media", "channels", "chat", "post"}
+STEPS = ["title", "prize", "winners", "ends", "channel", "preview"]
+OPTIONAL = {"channel"}
 PROMPTS = {
-    "title": "1/10 · <b>Konkurs nomi</b>ni yozing (masalan: «Haftalik HOST SLOT konkursi»).",
-    "desc": "2/10 · <b>Konkurs tavsifi</b>ni yozing (shartlar, izoh).",
-    "prize": "3/10 · <b>Sovrin nomi va miqdori</b>ni o'zingiz yozing. Masalan: «3 ta HOST SLOT», «100 Telegram Stars», "
-             "«1 ta Premium obuna».\nBot sovrinni avtomatik belgilamaydi.",
-    "media": "4/10 · <b>Sovrin rasmi yoki videosi</b>ni yuboring (ixtiyoriy).",
-    "channels": "5/10 · <b>Majburiy obuna kanallari</b>: qatnashish uchun obuna bo'lish kerak bo'lgan kanal/guruhlar "
-                f"(eng ko'pi {MAX_CHANNELS} ta). @username, t.me havolasi yoki yopiq kanaldan post <b>forward</b> qiling.\n"
-                "Bot shu kanallarda <b>administrator</b> bo'lishi va siz ham ularning administratori bo'lishingiz shart.\n"
-                "Tugagach «✅ Tugatish» ni bosing.",
-    "chat": "6/10 · <b>Konkurs e'lon qilinadigan kanal yoki guruh</b>. @username yoki havola yuboring. Bot u yerda "
-            "administrator bo'lib, post yuborish huquqiga ega bo'lishi kerak. O'tkazib yuborsangiz, post sizga "
-            "yuboriladi va uni o'zingiz ulashasiz.",
-    "ends": "7/10 · <b>Tugash vaqti</b>: tugmadan tanlang yoki <code>31.12.2026 20:00</code> ko'rinishida yozing "
-            "(Toshkent vaqti).",
-    "winners": "8/10 · <b>G'oliblar soni</b>ni yozing (1–100).",
-    "post": "9/10 · <b>Post matni</b>: o'zingizning matningizni yuboring (formatlash ishlaydi) yoki o'tkazib yuboring: "
-            "bot nom va tavsifdan o'zi tuzadi. Sovrin, shartlar va muddat postga doim qo'shiladi.",
-    "button": "10/10 · <b>Qatnashish tugmasi matni</b>ni yozing (emoji bilan, masalan «🎁 Qatnashish»).",
+    "title": "1/5 · <b>Konkurs nomi</b>ni yozing.\nMasalan: «Haftalik PUBG konkursi».",
+    "prize": "2/5 · <b>Sovrin nima?</b>\nMasalan: «3 ta HOST SLOT», «100 UC», «Premium obuna».\n"
+             "<i>Sovrinni g'oliblarga tashkilotchi (siz) berasiz, bot bermaydi.</i>",
+    "winners": "3/5 · <b>Nechta g'olib</b> bo'ladi? Tugmani bosing yoki son yozing (1–100).",
+    "ends": "4/5 · <b>Konkurs qachon tugaydi?</b> Tugmani bosing yoki yozing: <code>31.12.2026 20:00</code> (Toshkent vaqti).",
+    "channel": "5/5 · <b>Konkurs qaysi kanalda o'tadi?</b>\n"
+               "Botni shu kanalga <b>administrator</b> qiling, so'ng kanal <b>@username</b>ini yuboring yoki kanaldan "
+               "biror postni <b>forward</b> qiling.\n"
+               "Post shu kanalga chiqadi va qatnashuvchilar shu kanalga obuna bo'lishi shart bo'ladi.\n\n"
+               "Kanal yo'q bo'lsa «⏭ O'tkazib yuborish»: post sizga yuboriladi, uni o'zingiz ulashasiz.",
 }
 
 
@@ -81,7 +74,7 @@ def kb_of(rows) -> InlineKeyboardMarkup:
 def nav(step: str, extra=None) -> InlineKeyboardMarkup:
     rows = list(extra or [])
     row = []
-    if STEPS.index(step) > 0:
+    if step in STEPS and STEPS.index(step) > 0:
         row.append(ibtn("⬅️ Orqaga", callback_data="nx:gwc:back"))
     if step in OPTIONAL:
         row.append(ibtn("⏭ O'tkazib yuborish", callback_data="nx:gwc:skip"))
@@ -99,6 +92,7 @@ def menu_view(uid: int):
         [ibtn("➕ Konkurs yaratish", "success", callback_data="nx:gw:new")],
         [ibtn("📋 Mening konkurslarim", "primary", callback_data="nx:gwm:my:0")],
         [ibtn("🟢 Faol konkurslar", callback_data="nx:gwm:act:0"), ibtn("🎟 Qatnashganlarim", callback_data="nx:gwm:joined:0")],
+        home_row(),
     ]
     return text, kb_of(rows)
 
@@ -120,6 +114,9 @@ async def ask(target: Message, state: FSMContext, step: str) -> None:
         n = len(d.get("channels", []))
         text = PROMPTS[step] + (f"\n\nQo'shilgan: {', '.join(escape(c['title']) for c in d['channels'])}" if n else "")
         extra = [[ibtn("✅ Tugatish", "success", callback_data="nx:gwc:skip")]] if n else None
+    elif step == "winners":
+        text = PROMPTS[step]
+        extra = [[ibtn(str(n), callback_data=f"nx:gwc:win:{n}") for n in (1, 2, 3, 5, 10)]]
     elif step == "ends":
         text = PROMPTS[step]
         extra = [[ibtn("+1 soat", callback_data="nx:gwc:end:1h"), ibtn("+1 kun", callback_data="nx:gwc:end:1d")],
@@ -152,7 +149,7 @@ async def gw_new(cb: CallbackQuery, state: FSMContext):
 async def gwc_cancel(cb: CallbackQuery, state: FSMContext):
     await state.clear()
     await cb.answer("Bekor qilindi")
-    await E(cb)("❌ Konkurs yaratish bekor qilindi.")
+    await E(cb)("❌ Konkurs yaratish bekor qilindi.", kb_of([[ibtn("🎁 Konkurslar", callback_data="nx:gw:menu")], home_row()]))
 
 
 @router.callback_query(F.data == "nx:gwc:back")
@@ -169,7 +166,9 @@ async def gwc_skip(cb: CallbackQuery, state: FSMContext):
     await cb.answer()
     if cur not in OPTIONAL:
         return
-    if cur == "chat":
+    if cur == "channel":
+        await state.update_data(channels=[], publish_chat_id=None, publish_chat_title="")
+    elif cur == "chat":
         await state.update_data(publish_chat_id=None, publish_chat_title="")
     elif cur == "post":
         await state.update_data(post_text="")
@@ -266,6 +265,31 @@ async def resolve_chat(message: Message, bot: Bot, need_post: bool):
         except Exception:
             return None, "Yopiq kanal uchun taklif havolasini yarata olmadim: botga «Havola orqali taklif qilish» huquqini bering."
     return {"chat_id": chat.id, "title": chat.title or str(chat.id), "url": url}, None
+
+
+@router.message(_state_is("channel"))
+async def in_channel(message: Message, state: FSMContext, bot: Bot):
+    """Bitta kanal: post shu yerga chiqadi va qatnashish uchun shu kanalga obuna bo'lish shart."""
+    if message.text and message.text.startswith("/"):
+        return
+    ch, err = await resolve_chat(message, bot, need_post=True)
+    if err:
+        await message.answer(err)
+        return
+    await state.update_data(channels=[ch], publish_chat_id=ch["chat_id"], publish_chat_title=ch["title"])
+    await message.answer(f"✅ Kanal: <b>{escape(ch['title'])}</b>")
+    await next_step(message, state, "channel")
+
+
+@router.callback_query(F.data.startswith("nx:gwc:win:"))
+async def gwc_quick_winners(cb: CallbackQuery, state: FSMContext):
+    n = cb.data.split(":")[3]
+    if not n.isdigit() or (await state.get_state() or "").split(":")[-1] != "winners":
+        await cb.answer()
+        return
+    await state.update_data(winners_count=int(n))
+    await cb.answer()
+    await next_step(cb.message, state, "winners")
 
 
 @router.message(_state_is("channels"))
@@ -381,7 +405,7 @@ async def show_preview(target: Message, state: FSMContext) -> None:
     text = gw.render_post(draft_gw(d, uid), d.get("channels", []))
     limit = 1000 if d.get("media_type") else 3800
     if len(text) > limit:
-        await target.answer(f"⚠️ Post matni juda uzun ({len(text)}/{limit}). Orqaga qaytib, tavsif yoki post matnini qisqartiring.",
+        await target.answer(f"⚠️ Post matni juda uzun ({len(text)}/{limit}). Orqaga qaytib, nom yoki sovrinni qisqartiring.",
                             reply_markup=nav("preview"))
         return
     head = "👀 <b>Post ko'rinishi (preview)</b>\n" + (f"E'lon kanali: {escape(d['publish_chat_title'])}" if d.get("publish_chat_id")
@@ -400,11 +424,10 @@ async def show_preview(target: Message, state: FSMContext) -> None:
     except Exception as e:
         await target.answer(f"⚠️ Postni ko'rsatib bo'lmadi: {escape(str(e))}\nMatndagi formatlashni tekshiring.", reply_markup=nav("preview"))
         return
-    ok = d.get("accepted")
-    rows = [[ibtn(("✅ " if ok else "☐ ") + "Qoidalarni qabul qilaman", "primary", callback_data="nx:gwc:acc")]]
-    if ok:
-        rows.append([ibtn("🚀 E'lon qilish", "success", callback_data="nx:gwc:go")])
-    await target.answer(botcfg.tt("giveaway_rules") + "\n\nE'lon qilish uchun qoidalarni qabul qiling.", reply_markup=nav("preview", rows))
+    await state.update_data(accepted=True)
+    rows = [[ibtn("🚀 E'lon qilish", "success", callback_data="nx:gwc:go")]]
+    await target.answer("Hammasi to'g'rimi? «E'lon qilish» ni bosib, tashkilotchi qoidalariga rozilik bildirasiz: "
+                        "sovrinni faqat siz berasiz, bot sovrinni bermaydi va kafolatlamaydi.", reply_markup=nav("preview", rows))
 
 
 @router.callback_query(F.data == "nx:gwc:noop")
@@ -597,8 +620,7 @@ def list_view(title: str, rows, more: bool, prefix: str, back: str | None = "nx:
     return (f"<b>{title}</b>" + ("" if rows else "\n\nHozircha yo'q.")), kb_of(kb)
 
 
-EDIT_FIELDS = {"title": "nom", "description": "tavsif", "prize": "sovrin", "post_text": "post matni",
-               "button_text": "tugma matni", "winners_count": "g'oliblar soni", "ends_at": "tugash vaqti"}
+EDIT_FIELDS = {"title": "nom", "prize": "sovrin", "winners_count": "g'oliblar soni", "ends_at": "tugash vaqti"}
 
 
 @router.callback_query(F.data == "nx:gw:menu")

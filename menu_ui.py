@@ -1,7 +1,7 @@
 """Asosiy menyu bo'limlari: FOR HOST, Scrims & Free Agents, Profil, PRO (tez orada), Yordam, Asosiy menyu."""
 from html import escape
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
@@ -14,7 +14,7 @@ import i18n
 import referral
 import secure
 import reg
-from common import (BTN_GUIDE, TZ, community_kb, host_kb, ibtn, is_admin, is_host, main_kb, set_section)
+from common import (BTN_GUIDE, TZ, community_kb, home_row, host_kb, ibtn, is_admin, is_host, main_kb, set_section)
 
 router = Router()
 router.message.filter(F.chat.type == "private")
@@ -45,12 +45,23 @@ async def open_home(message: Message, state: FSMContext):
     await message.answer("🏠 Asosiy menyu", reply_markup=community_kb(uid))
 
 
+@router.callback_query(F.data == "nx:home")
+async def cb_home(cb: CallbackQuery, state: FSMContext, bot: Bot):
+    """Har qanday ichki ekrandagi «🏠 Asosiy menyu» tugmasi."""
+    await state.clear()
+    uid = cb.from_user.id
+    set_section(uid, "main")
+    await cb.answer()
+    await bot.send_message(uid, "🏠 Asosiy menyu", reply_markup=community_kb(uid))
+
+
 # ---------- PRO (hozircha faqat «tez orada») ----------
 
 @router.message(botcfg.Btn("pro"))
 async def open_pro(message: Message, state: FSMContext):
     await state.clear()
-    await botcfg.send(message, "pro_soon", lang=_lang(message.from_user.id))
+    await botcfg.send(message, "pro_soon", reply_markup=InlineKeyboardMarkup(inline_keyboard=[home_row()]),
+                      lang=_lang(message.from_user.id))
 
 
 # ---------- YORDAM ----------
@@ -63,7 +74,7 @@ async def open_help(message: Message, state: FSMContext):
     contact = db.get_text("contact", "")
     if contact and "hozircha ma'lumot kiritilmagan" not in contact and contact not in text:
         text += "\n\n" + contact
-    await message.answer(text)
+    await message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[home_row()]))
     if is_host(uid):
         import guide
         t, kb = guide.menu(uid)
@@ -89,6 +100,7 @@ def scrims_view():
     rows = [[ibtn(s["title"], "primary", callback_data=f"nx:sc:s:{s['id']}")] for s in secs]
     if db.list_channels():
         rows.append([ibtn("🏆 Turnir kanallar", "primary", callback_data="nx:sc:legacy")])
+    rows.append(home_row())
     return rows
 
 
@@ -96,8 +108,9 @@ def scrims_view():
 async def open_scrims(message: Message, state: FSMContext):
     await state.clear()
     rows = scrims_view()
-    if not rows:
-        await message.answer("Hozircha bu bo'limda ma'lumot yo'q. Tez orada qo'shiladi.")
+    if len(rows) <= 1:
+        await message.answer("Hozircha bu bo'limda ma'lumot yo'q. Tez orada qo'shiladi.",
+                             reply_markup=InlineKeyboardMarkup(inline_keyboard=[home_row()]))
         return
     await botcfg.send(message, "scrims_intro", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
                       lang=_lang(message.from_user.id))
@@ -178,6 +191,7 @@ def profile_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [ibtn("📜 Faoliyat tarixi", "primary", callback_data="nx:pr:h:0")],
         [ibtn("🔄 Yangilash", callback_data="nx:pr:me")],
+        home_row(),
     ])
 
 

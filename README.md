@@ -2,6 +2,13 @@
 
 > Bu v17.3 (yangi host bot) + Community qatlami. Batafsil hisobot: **YANGILANISHLAR.md**. Quyida tezkor ko'rsatma, pastda esa eski v17 qo'llanmasi (o'zgarmagan).
 
+## community-3 — nima o'zgardi
+- **📢 AVTO XABAR** asosiy menyuning eng tepasiga qo'shildi (faqat ruxsatli adminga ko'rinadi), admin panelda ham tugma bor; `/avto` buyrug'i ham ishlaydi. Modul: `auto_message*.py` (Telegram akkaunt orqali guruhlarga jadval bo'yicha yuboradi; avval Sozlamalar → Akkaunt ulang, birinchi marta 🧪 Sinov tugmasi bilan bitta guruhda tekshiring).
+- **⬅️ Orqaga**: `/back` (yoki `/orqaga`) amalni yopib bo'lim menyusiga, bo'lim menyusidan asosiy menyuga qaytaradi. Profil, PRO, Yordam, Referal, Giveaway, Scrims, AVTO XABAR ekranlarida «🏠 Asosiy menyu» tugmasi bor.
+- **📸 Screenshot orqali rez**: sanaga bog'liq emas, hozircha hamma hostlar uchun ochiq. Admin panel → «📸 Screenshot rez» tugmasi yoki `/pro open` · `/pro close` bilan yoqiladi/o'chiriladi (yopilsa faqat admin va `/pro add` ro'yxati).
+- **🎁 Konkurs** soddalashtirildi: 5 savol (nom, sovrin, g'oliblar soni, tugash vaqti, kanal). Tavsif/rasm/post matni/tugma matni/qoidalarni alohida qabul qilish olib tashlandi. Kanal bitta: post shu yerga chiqadi va shu kanalga obuna shart (o'tkazib yuborsa post egasiga yuboriladi).
+- **⚡ Gemini AI o'qish** (v18) birlashtirildi: `GEMINI_API_KEY` ni Render Environment ga qo'ying (GitHub'ga emas). Kalit bo'lmasa lokal OCR.
+
 ## Tezkor ishga tushirish
 1. `pip install -r requirements.txt` (testlar uchun: `pip install pytest`)
 2. `.env.example` → `.env`: **BOT_TOKEN**, **ADMIN_IDS** (bosh admin ID), **SESSION_KEY** (majburiy tavsiya, pastga qarang), ixtiyoriy API_ID/API_HASH.

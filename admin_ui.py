@@ -33,7 +33,9 @@ def _loc(s):
 # ---------- bosh menyu ----------
 
 def panel_view():
+    import pts
     paused = db.get_text("paused", "0") == "1"
+    pro_on = pts.pro_beta()
     rows = [
         [("📊 Dashboard", "nx:ad", "primary"), ("👥 Foydalanuvchilar", "nx:au:l:0", "primary")],
         [("🔎 Qidiruv", "nx:au:find", "primary"), ("🎮 HOST boshqaruvi", "nx:hm", "primary")],
@@ -42,10 +44,27 @@ def panel_view():
         [("🔔 Xabarnomalar", "nx:nt", "primary"), ("📈 Statistika", "adm:stats", "primary")],
         [("🛡 Adminlar va huquqlar", "nx:perm", "primary"), ("💾 Database va backup", "nx:db", "primary")],
         [("🧾 Audit log", "nx:audit:0", "primary"), ("🌐 Scrims & Free Agents", "nx:asc", "primary")],
+        [("📢 AVTO XABAR", "am:menu", "success"),
+         ("📸 Screenshot rez: " + ("✅ ochiq" if pro_on else "⛔ yopiq"), "nx:proopen", "primary")],
         [("🗂 Eski panel", "adm:legacy", "primary")],
         [("▶️ Botni yoqish" if paused else "⏸ Botni vaqtincha to'xtatish", "adm:pause", "success" if paused else "danger")],
     ]
     return "<b>🛠 Admin panel — TOURNAMENT COMMUNITY</b>\nBo'limni tanlang:", K(rows)
+
+
+@router.callback_query(F.data == "nx:proopen")
+async def cb_pro_open(cb: CallbackQuery):
+    """Screenshot orqali rez bo'limini hamma hostlar uchun ochish / yopish (yopilsa: faqat admin va /pro add ro'yxati)."""
+    import pts
+    if not is_admin(cb.from_user.id):
+        await cb.answer("Faqat admin.", show_alert=True)
+        return
+    on = not pts.pro_beta()
+    pts.set_pro_open(on, cb.from_user.id)
+    perms.audit(cb.from_user.id, "pro_open", "bot", 0, "ochildi" if on else "yopildi")
+    await cb.answer("Screenshot rez hamma hostlar uchun OCHILDI" if on else "Screenshot rez YOPILDI (faqat admin va PRO ro'yxati)",
+                    show_alert=True)
+    await edit(cb, *panel_view())
 
 
 @router.callback_query(F.data == "nx:ap")

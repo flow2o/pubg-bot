@@ -24,6 +24,7 @@ ACTIONS = {
     "giveaway": "Giveaway",
     "pro": "PRO bo'limi",
     "help": "Yordam",
+    "automsg": "AVTO XABAR (admin)",
 }
 
 # kalit -> (standart nom, funksiya)
@@ -35,8 +36,9 @@ BUTTONS = {
     "giveaway": ("🎁 GIVEAWAY", "giveaway"),
     "pro": ("💎 PRO", "pro"),
     "help": ("📞 YORDAM", "help"),
+    "automsg": ("📢 AVTO XABAR", "automsg"),
 }
-DEFAULT_LAYOUT = [["host"], ["scrims"], ["profile"], ["pro", "help"], ["referral", "giveaway"]]
+DEFAULT_LAYOUT = [["automsg"], ["host"], ["scrims"], ["profile"], ["pro", "help"], ["referral", "giveaway"]]
 BTN_HOME_DEFAULT = "🏠 Asosiy menyu"
 
 # kalit -> (admin uchun nomi, standart matn). {name} kabi o'rinbosarlar faqat ko'rsatilgan joyda ishlaydi.
@@ -254,6 +256,10 @@ def layout() -> list[list[str]]:
         raw = None
     if raw is None:
         return [list(r) for r in DEFAULT_LAYOUT]
+    if not get("cfg:automsg_added") and not any("automsg" in r for r in raw):
+        raw = [["automsg"]] + [list(r) for r in raw]   # yangi bo'lim eski (saqlangan) menyuning BOSHIGA qo'shiladi
+        set_raw("menu_layout", json.dumps(raw), None, record=False)
+        set_raw("cfg:automsg_added", "1", None, record=False)
     seen, rows = set(), []
     known = set(BUTTONS) | {"c:" + i for i in customs()}
     for row in raw:

@@ -258,6 +258,8 @@ def restore_from(path) -> tuple[bool, str]:
     finally:
         src.close()
     db.init()  # eski zaxira bo'lsa, yangi ustun va jadvallar qo'shiladi
+    import auto_message_db
+    auto_message_db.init()  # AVTO XABAR jadvallari eski zaxirada yo'q bo'lishi mumkin
     for aid in ADMIN_IDS:
         db.set_role(aid, "admin")
     return True, f"{n_users} foydalanuvchi, {n_posts} post"

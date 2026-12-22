@@ -241,12 +241,27 @@ def _home_label() -> str:
     return botcfg.home_label()
 
 
+def automsg_allowed(uid: int) -> bool:
+    try:
+        import auto_message_db
+        return auto_message_db.is_allowed(uid)
+    except Exception:
+        return is_super(uid)
+
+
+def home_row():
+    """Har bir ichki ekran tagiga qo'yiladigan «asosiy menyu» tugmasi (inline)."""
+    return [ibtn("🏠 Asosiy menyu", callback_data="nx:home")]
+
+
 def community_kb(uid: int):
     """Yangi asosiy menyu. Tugma nomi, tartibi va ko'rinishi Bot Editor orqali o'zgaradi (botcfg)."""
     import botcfg
     rows = []
     for row in botcfg.layout():
-        rows.append([rbtn(botcfg.label(k), "success" if k in ("host", "scrims") else "primary") for k in row])
+        row = [k for k in row if k != "automsg" or automsg_allowed(uid)]   # AVTO XABAR faqat ruxsatli adminga ko'rinadi
+        if row:
+            rows.append([rbtn(botcfg.label(k), "success" if k in ("host", "scrims", "automsg") else "primary") for k in row])
     if ai_available():
         rows.append([rbtn(BTN_AI, "primary")])
     if is_admin(uid):

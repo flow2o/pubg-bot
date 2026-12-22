@@ -28,10 +28,11 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, InputMediaPhoto, Message
 
-import activity
 import db
 import ptsdb
 import ptsrender
+import activity
+import ai_vision
 import result_ocr
 import result_parser
 import result_service as S
@@ -274,28 +275,38 @@ async def _process_one(bot: Bot, tid: int, mnum: int, replace: bool, f: dict, se
     sha = hashlib.sha256(raw).hexdigest()
     if sha in seen:
         return "dup", "boshqa rasm bilan bir xil — bir marta hisoblanadi", None
+    seen.add(sha)                       # parallel ishlaganda bir xil rasmlar ikki marta o'qilmasin
     used = ptsdb.shot_match(tid, sha)
     if used and used != mnum:
         return "used", f"Match {used:02d} da allaqachon ishlatilgan (ikki marta hisoblanmaydi)", None
     t0 = time.time()
-    try:
-        async with _ocr_sem:
-            page = await asyncio.to_thread(result_ocr.read_screenshot, raw)
-    except result_ocr.OcrError as err:
-        return "err", str(err), None
-    except Exception:
-        logging.exception("PRO OCR xatosi")
-        return "err", "o'qib bo'lmadi (aniqroq, «Fayl» sifatida yuboring)", None
+    page, ai_note = None, ""
+    if ai_vision.available():
+        try:
+            page = await ai_vision.read_page(raw)
+        except result_ocr.OcrError as err:
+            return "err", str(err), None
+        except Exception as err:
+            logging.warning("AI ishlamadi, lokal OCR'ga o'tildi: %s", err)
+            ai_note = "AI ishlamadi, lokal OCR ishlatildi (nik aniqligi pastroq)"
+    if page is None:
+        try:
+            async with _ocr_sem:
+                page = await asyncio.to_thread(result_ocr.read_screenshot, raw)
+        except result_ocr.OcrError as err:
+            return "err", str(err), None
+        except Exception:
+            logging.exception("PRO OCR xatosi")
+            return "err", "o'qib bo'lmadi (aniqroq, «Fayl» sifatida yuboring)", None
     _timing.append(page.seconds)
     logging.info("PRO OCR: %.2fs (o'rtacha %.2fs, maksimal %.2fs, jami %.2fs)", page.seconds,
                  sum(_timing) / len(_timing), max(_timing), time.time() - t0)
     if page.kind == "unknown" or not page.blocks:
         return "err", "bu rasmda jamoa ro'yxati yoki natija topilmadi", None
     d = result_parser.page_to_dict(page)
-    note = ""
-    if page.width and page.width < LOW_RES_WIDTH:
+    note = ai_note
+    if page.width and page.width < LOW_RES_WIDTH and not ai_note and not ai_vision.available():
         note = f"past o'lcham ({page.width} px): «Fayl» sifatida yuborgan ma'qul"
-    seen.add(sha)
     return "ok", note, d
 
 
@@ -306,21 +317,28 @@ async def _worker(bot: Bot, uid: int, tid: int) -> None:
             p = _pend(uid, tid)
             if not p or p.get("stage") != "collect":
                 return
-            f = next((x for x in p["files"] if x["st"] == "wait"), None)
-            if f is None:
+            batch = [x for x in p["files"] if x["st"] == "wait"][: (6 if ai_vision.available() else 1)]
+            if not batch:
                 break
             seen = {x["page"]["sha"] for x in p["files"] if x["st"] == "ok" and x.get("page")}
             mnum = ptsdb.get_match(p["replace_mid"])["num"] if p.get("replace_mid") else ptsdb.next_match_num(tid)
-            if not rate_ok(uid):
-                res = ("err", "soatlik limit tugadi, birozdan keyin qayta yuboring", None)
-            else:
-                res = await _process_one(bot, tid, mnum, bool(p.get("replace_mid")), f, seen)
+
+            async def one(f):
+                if not rate_ok(uid):
+                    return ("err", "soatlik limit tugadi, birozdan keyin qayta yuboring", None)
+                return await _process_one(bot, tid, mnum, bool(p.get("replace_mid")), f, seen)
+
+            results = await asyncio.gather(*[one(f) for f in batch], return_exceptions=True)
             p = _pend(uid, tid)                       # qayta yuklaymiz: kutish paytida o'zgargan bo'lishi mumkin
             if not p or p.get("stage") != "collect":
                 return
-            for x in p["files"]:
-                if x["uq"] == f["uq"] and x["st"] == "wait":
-                    x["st"], x["note"], x["page"] = res[0], res[1], res[2]
+            for f, res in zip(batch, results):
+                if isinstance(res, Exception):
+                    logging.error("PRO rasm xatosi", exc_info=res)
+                    res = ("err", "o'qib bo'lmadi", None)
+                for x in p["files"]:
+                    if x["uq"] == f["uq"] and x["st"] == "wait":
+                        x["st"], x["note"], x["page"] = res
             _save(uid, tid, p)
             await _refresh_status(bot, uid, tid)
     finally:
@@ -394,7 +412,7 @@ async def begin(msg, state: FSMContext, bot: Bot, uid: int, tid: int, act: str =
         await msg.answer("Turnir topilmadi.")
         return
     if not pro_allowed(uid):
-        await msg.answer("🔒 Bu bo'lim beta muddati tugagan (27-dekabr). Ruxsat uchun admin bilan bog'laning: @sayfullayev2o",
+        await msg.answer("🔒 Screenshot orqali rez bo'limi hozircha yopiq. Ruxsat uchun admin bilan bog'laning: @sayfullayev2o",
                          reply_markup=back)
         return
     if len(ptsdb.teams(tid)) < 2:
@@ -431,6 +449,8 @@ async def begin(msg, state: FSMContext, bot: Bot, uid: int, tid: int, act: str =
     mnum = ptsdb.get_match(rep)["num"] if rep else ptsdb.next_match_num(tid)
     text = INTRO.format(title=e(t["title"]), mlab=_mlab(tid, mnum),
                         rep=" (<i>mavjud natijani almashtirish</i>)" if rep else "") + (PRO_NOTE if pro_beta() else "")
+    text += ("\n\n⚡ <b>AI rejimi yoqilgan</b>: rasmlar parallel va aniq o'qiladi." if ai_vision.available()
+             else "\n\n⚠️ AI kaliti ulanmagan: lokal OCR ishlaydi (sekinroq, nik aniqligi pastroq).")
     sm = await msg.answer(text, reply_markup=collect_kb(tid, 0))
     p["status"] = {"chat": sm.chat.id, "mid": sm.message_id}
     _save(uid, tid, p)

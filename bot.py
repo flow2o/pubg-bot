@@ -30,6 +30,9 @@ import admin
 import admin_ui    # noqa: F401  (yangi admin panel: handlerlar adm_common.router ga ulanadi)
 import admin_ui2   # noqa: F401
 import adminx
+import auto_message_db
+import auto_message_scheduler
+import auto_message_ui
 import botcfg
 import botinfo
 import giveaway_ui
@@ -581,7 +584,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: community-2 (v17.3 + community, stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: community-3 (v17.3 + community + AVTO XABAR + Gemini, stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
@@ -628,6 +631,7 @@ async def main():
         raise SystemExit("BOT_TOKEN topilmadi. .env faylga yozing.")
     db.init()          # eski jadvallar + versiyalangan migratsiyalar (avval zaxira nusxa olinadi)
     ptsdb.init()
+    auto_message_db.init()   # AVTO XABAR jadvallari (mavjud baza o'chirilmaydi)
     for aid in ADMIN_IDS:
         db.set_role(aid, "admin")
     botcfg.init()      # Bot Editor sozlamalari (matn, tugma nomlari, menyu joylashuvi)
@@ -661,6 +665,8 @@ async def main():
     # Tartib muhim: avval obuna tekshiruvi, menyu va post oqimi, keyin sozlamalar va admin panel
     dp.include_router(sub.router)
     dp.include_router(reg_ui.router)       # telefon raqami (Contact)
+    dp.include_router(auto_message_ui.router)       # AVTO XABAR (faqat ruxsatli adminlar)
+    dp.include_router(auto_message_ui.deny_router)
     dp.include_router(menu_ui.router)      # yangi asosiy menyu: FOR HOST, Profil, PRO, Yordam, Scrims
     dp.include_router(pro.router)  # rasm qabul qilish (PRO holatida) OCR dan oldin
     dp.include_router(cmds.router)  # /profil /cancel /turnirlar ... (rol bo'yicha)
@@ -682,6 +688,7 @@ async def main():
     web_runner = await keepalive.start()          # Render uxlamasligi uchun (faqat PORT bo'lsa)
     backup_task = asyncio.create_task(backup.loop(bot))
     uptime_task = asyncio.create_task(uptime.loop(bot))
+    auto_task = asyncio.create_task(auto_message_scheduler.loop(bot))   # AVTO XABAR jadvali
     bg_tasks = [
         asyncio.create_task(notifier.loop(bot)),            # tizim xabarlari navbati
         asyncio.create_task(giveaway_ui.loop(bot)),         # konkurslarni avtomatik yakunlash
@@ -696,6 +703,8 @@ async def main():
             t.cancel()
         backup_task.cancel()
         uptime_task.cancel()
+        auto_task.cancel()
+        await auto_message_scheduler.shutdown()
         uptime.flush()
         try:
             if not backup.is_fresh():

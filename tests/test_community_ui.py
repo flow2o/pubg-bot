@@ -248,7 +248,7 @@ async def test_pro_section_placeholder_only():
     m = FM(mk(), text="💎 PRO")
     await menu_ui.open_pro(m, State())
     t = m.sent[-1][0]
-    assert "tez orada" in t and m.sent[-1][1] is None                    # ichida hech qanday tugma/funksiya yo'q
+    assert "tez orada" in t and [b.text for r in m.sent[-1][1].inline_keyboard for b in r] == ["🏠 Asosiy menyu"]   # faqat «orqaga» tugmasi
 
 
 async def test_profile_shows_own_data_only_masked_phone():

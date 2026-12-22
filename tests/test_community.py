@@ -516,11 +516,11 @@ def test_bot_editor_texts_buttons_layout_and_revert():
     assert botcfg.tt("phone_ask", lang="en", name="Ali") == "Yangi matn Ali"     # til yo'q bo'lsa o'zbekcha
     # joylashuv: yonma-yon, yuqoriga, yashirish
     lay = botcfg.layout()
-    assert lay == [["host"], ["scrims"], ["profile"], ["pro", "help"], ["referral", "giveaway"]]
+    assert lay == [["automsg"], ["host"], ["scrims"], ["profile"], ["pro", "help"], ["referral", "giveaway"]]
     lay = botcfg.toggle_side(lay, "profile")
-    assert lay[1] == ["scrims", "profile"]
+    assert lay[2] == ["scrims", "profile"]
     lay = botcfg.move(lay, "host", +1)
-    assert lay[1] == ["host"]
+    assert lay[2] == ["host"]
     lay = botcfg.hide(lay, "pro")
     botcfg.set_layout(lay, ed)
     assert "pro" in botcfg.hidden_keys() and all("pro" not in r for r in botcfg.layout())
