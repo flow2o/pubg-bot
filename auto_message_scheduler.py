@@ -6,12 +6,16 @@ faqat hali yuborilmagan guruhlardan davom etadi.
 """
 import asyncio
 import logging
+import os
+import uuid
 
 import auto_message_db as adb
 import auto_message_sender as sender
 from auto_message_db import DONE, RUNNING
 
 TICK = 5  # soniya
+OWNER = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"     # shu nusxaning ijara nomi
+LEASE_TTL = 30
 _running: dict[int, asyncio.Task] = {}
 
 
@@ -54,7 +58,11 @@ async def loop(bot) -> None:
     await asyncio.sleep(5)
     while True:
         try:
-            await tick(bot)
+            if adb.acquire_lease(OWNER, LEASE_TTL):
+                await tick(bot)
+            elif _running:
+                logging.warning("avto xabar: boshqa nusxa ijarani oldi, mahalliy vazifalar to'xtatildi")
+                await shutdown()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -62,8 +70,10 @@ async def loop(bot) -> None:
         await asyncio.sleep(TICK)
 
 
-async def shutdown() -> None:
+async def shutdown(release: bool = False) -> None:
     for t in list(_running.values()):
         t.cancel()
     await asyncio.gather(*_running.values(), return_exceptions=True)
     _running.clear()
+    if release:
+        adb.release_lease(OWNER)

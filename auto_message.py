@@ -332,3 +332,14 @@ def set_content(actor: int, job_id: int, content: dict) -> None:
 def can_manage(uid: int, job) -> bool:
     from common import is_super
     return bool(job) and job["status"] != adb.DELETED and (job["owner_id"] == uid or is_super(uid))
+
+
+def emergency_pause(actor: int, scope_uid: int | None = None) -> int:
+    """FAVQULODDA PAUZA: hamma ishlayotgan vazifa darhol pauzaga qo'yiladi (sender har yuborishdan oldin holatni tekshiradi,
+    shuning uchun yuborish keyingi xabardan oldin to'xtaydi). scope_uid=None: hamma vazifalar (bosh admin)."""
+    n = 0
+    for j in adb.list_jobs(scope_uid, statuses=(RUNNING,)):
+        pause_job(actor, j["id"], "Favqulodda pauza")
+        n += 1
+    adb.audit(actor, "panic", 0, f"{n} ta vazifa pauzaga qo'yildi")
+    return n

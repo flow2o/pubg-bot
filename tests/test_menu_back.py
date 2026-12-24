@@ -45,9 +45,9 @@ def test_automsg_button_first_and_only_for_allowed():
     adm = 9001
     db.upsert_user(adm, "boss", "Boss")
     kb = common.community_kb(adm)
-    assert labels(kb)[0] == ["📢 AVTO XABAR"]
+    assert labels(kb)[0] == ["AVTO XABAR"]
     plain = mk()
-    assert "📢 AVTO XABAR" not in [b for r in labels(common.community_kb(plain)) for b in r]
+    assert "AVTO XABAR" not in [b for r in labels(common.community_kb(plain)) for b in r]
 
 
 def test_automsg_added_to_start_of_old_saved_layout():
@@ -83,7 +83,7 @@ def test_back_in_command_menu():
 
 async def test_inner_screens_have_home_button():
     uid = mk()
-    for fn, key in ((menu_ui.open_profile, "👤 PROFIL"), (menu_ui.open_pro, "💎 PRO"), (menu_ui.open_help, "📞 YORDAM")):
+    for fn, key in ((menu_ui.open_profile, "PROFIL"), (menu_ui.open_pro, "PRO"), (menu_ui.open_help, "YORDAM")):
         m = FM(uid, text=key)
         await fn(m, FState())
         assert "🏠 Asosiy menyu" in flat(m.sent[0][1]), key

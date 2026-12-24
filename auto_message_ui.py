@@ -159,6 +159,8 @@ def v_menu(uid: int):
         [B("📊 Statistika", "am:stats"), B("📑 Shablonlar", "am:tpls")],
         [B("🕘 Admin tarixi", "am:aud"), B("⚙️ Sozlamalar", "am:set")],
     ]
+    if active:
+        rows.append([B("🚨 FAVQULODDA PAUZA", "am:panic", "danger")])
     rows.append([B("⬅️ Admin panel", "nx:ap"), B("🏠 Asosiy menyu", "nx:home")])
     return text, KB(rows)
 
@@ -462,6 +464,16 @@ def v_audit():
 
 
 # ---------------------------------------------------------------- kirish
+
+@router.callback_query(F.data == "am:panic")
+async def cb_panic(cb: CallbackQuery):
+    """Bir bosishda hamma ishlayotgan vazifani pauzaga qo'yadi (oddiy admin faqat o'zinikini)."""
+    uid = cb.from_user.id
+    n = am.emergency_pause(uid, _scope(uid))
+    await cb.answer(f"🚨 {n} ta vazifa pauzaga qo'yildi" if n else "Ishlayotgan vazifa yo'q", show_alert=True)
+    text, kb = v_menu(uid)
+    await show(cb, text, kb)
+
 
 @router.message(Command("avto", "avtoxabar"))
 async def cmd_avto(message: Message, state: FSMContext):

@@ -39,8 +39,12 @@ def snapshot():
     dst = sqlite3.connect(path)
     try:
         db.conn.backup(dst)
+        ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
     finally:
         dst.close()
+    if ok != "ok" or path.stat().st_size < 4096:
+        path.unlink(missing_ok=True)
+        raise RuntimeError(f"zaxira nusxasi buzilgan yoki bo'sh ({ok}); yuborilmadi")
     return path
 
 

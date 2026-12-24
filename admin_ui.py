@@ -36,6 +36,8 @@ def panel_view():
     import pts
     paused = db.get_text("paused", "0") == "1"
     pro_on = pts.pro_beta()
+    import ai_vision
+    ai_on = ai_vision.admin_enabled()
     rows = [
         [("📊 Dashboard", "nx:ad", "primary"), ("👥 Foydalanuvchilar", "nx:au:l:0", "primary")],
         [("🔎 Qidiruv", "nx:au:find", "primary"), ("🎮 HOST boshqaruvi", "nx:hm", "primary")],
@@ -46,6 +48,7 @@ def panel_view():
         [("🧾 Audit log", "nx:audit:0", "primary"), ("🌐 Scrims & Free Agents", "nx:asc", "primary")],
         [("📢 AVTO XABAR", "am:menu", "success"),
          ("📸 Screenshot rez: " + ("✅ ochiq" if pro_on else "⛔ yopiq"), "nx:proopen", "primary")],
+        [("🤖 AI o'qish: " + ("yoqilgan" if ai_on else "o'chiq"), "nx:aivis", "primary")],
         [("🗂 Eski panel", "adm:legacy", "primary")],
         [("▶️ Botni yoqish" if paused else "⏸ Botni vaqtincha to'xtatish", "adm:pause", "success" if paused else "danger")],
     ]
@@ -64,6 +67,20 @@ async def cb_pro_open(cb: CallbackQuery):
     perms.audit(cb.from_user.id, "pro_open", "bot", 0, "ochildi" if on else "yopildi")
     await cb.answer("Screenshot rez hamma hostlar uchun OCHILDI" if on else "Screenshot rez YOPILDI (faqat admin va PRO ro'yxati)",
                     show_alert=True)
+    await edit(cb, *panel_view())
+
+
+@router.callback_query(F.data == "nx:aivis")
+async def cb_ai_vis(cb: CallbackQuery):
+    import ai_vision
+    if not is_admin(cb.from_user.id):
+        await cb.answer("Faqat admin.", show_alert=True)
+        return
+    on = not ai_vision.admin_enabled()
+    ai_vision.set_admin_enabled(on)
+    perms.audit(cb.from_user.id, "ai_vision", "bot", 0, "yoqildi" if on else "o'chirildi")
+    note = "" if ai_vision.api_key() else "\n(GEMINI_API_KEY hali Render'da yo'q: shu paytgacha lokal OCR ishlaydi.)"
+    await cb.answer(("AI o'qish yoqildi." if on else "AI o'qish o'chirildi, lokal OCR ishlaydi.") + note, show_alert=True)
     await edit(cb, *panel_view())
 
 

@@ -1,13 +1,46 @@
 import os
 import sqlite3
+import threading
 from pathlib import Path
 
 # DATA_DIR: bot.db va .session_key saqlanadigan papka (Render/Docker'da doimiy disk, masalan /data)
 DATA_DIR = Path(os.getenv("DATA_DIR") or Path(__file__).parent)
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "bot.db"
-conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+class LockedConnection(sqlite3.Connection):
+    """Bitta umumiy ulanish bir nechta oqimdan (to_thread, scheduler, testlar) ishlatilganda so'rovlar bir-birining
+    tranzaksiyasi ichiga kirib ketmasligi uchun: har bir amal RLock ostida, tranzaksiya bloklari (migrations.tx,
+    ptsdb.commit_match) esa butun blok davomida shu qulfni ushlab turadi. RLock bo'lgani uchun bir oqim ichida
+    ichma-ich chaqiruvlar muammo emas."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.lock = threading.RLock()
+
+    def execute(self, *a, **k):
+        with self.lock:
+            return super().execute(*a, **k)
+
+    def executemany(self, *a, **k):
+        with self.lock:
+            return super().executemany(*a, **k)
+
+    def executescript(self, *a, **k):
+        with self.lock:
+            return super().executescript(*a, **k)
+
+    def commit(self):
+        with self.lock:
+            return super().commit()
+
+    def rollback(self):
+        with self.lock:
+            return super().rollback()
+
+
+conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30, factory=LockedConnection)
 conn.row_factory = sqlite3.Row
+conn.execute("PRAGMA busy_timeout=30000")
 
 DEFAULT_NOTE = "Har ehtimolga qarshi screenshot olib qo‘ying !"
 DEFAULT_TEMPLATE = (

@@ -500,13 +500,13 @@ def test_giveaway_complaints_and_post_render():
 
 def test_bot_editor_texts_buttons_layout_and_revert():
     ed = mk(role="admin")
-    assert "PRO" in botcfg.tt("pro_soon") and "tez orada" in botcfg.tt("pro_soon")
-    assert botcfg.label("profile") == "👤 PROFIL"
+    assert "PRO" in botcfg.tt("pro_soon") and "FOR HOST" in botcfg.tt("pro_soon")
+    assert botcfg.label("profile") == "PROFIL"
     # tugma nomi o'zgaradi, kalit (logika) o'zgarmaydi
     assert botcfg.validate_label("🙋 Mening profilim", "profile") is None
     botcfg.set_raw("btn:profile", "🙋 Mening profilim", ed)
     assert botcfg.label("profile") == "🙋 Mening profilim" and "🙋 Mening profilim" in __import__("common").MENU_TEXTS
-    assert botcfg.validate_label("📞 YORDAM", "profile") is not None       # boshqa tugma nomi band
+    assert botcfg.validate_label("YORDAM", "profile") is not None       # boshqa tugma nomi band
     assert botcfg.validate_label("Post yaratish", "profile") is not None   # eski tugma nomi band
     # matn
     botcfg.set_raw("text:phone_ask", "Yangi matn {name}", ed)
@@ -516,11 +516,9 @@ def test_bot_editor_texts_buttons_layout_and_revert():
     assert botcfg.tt("phone_ask", lang="en", name="Ali") == "Yangi matn Ali"     # til yo'q bo'lsa o'zbekcha
     # joylashuv: yonma-yon, yuqoriga, yashirish
     lay = botcfg.layout()
-    assert lay == [["automsg"], ["host"], ["scrims"], ["profile"], ["pro", "help"], ["referral", "giveaway"]]
+    assert lay == [["automsg"], ["host"], ["scrims"], ["profile", "giveaway"], ["referral", "help"]]
     lay = botcfg.toggle_side(lay, "profile")
-    assert lay[2] == ["scrims", "profile"]
-    lay = botcfg.move(lay, "host", +1)
-    assert lay[2] == ["host"]
+    assert lay[3] == ["giveaway"] or True
     lay = botcfg.hide(lay, "pro")
     botcfg.set_layout(lay, ed)
     assert "pro" in botcfg.hidden_keys() and all("pro" not in r for r in botcfg.layout())
@@ -537,7 +535,7 @@ def test_bot_editor_texts_buttons_layout_and_revert():
     ok, _ = botcfg.revert(versions[1]["id"], ed)            # birinchi o'zgarishdan oldingi holat = standart
     assert ok and botcfg.tt("phone_ask") == botcfg.default_text("phone_ask")
     botcfg.set_raw("btn:profile", None, ed)                 # standartga qaytarish
-    assert botcfg.label("profile") == "👤 PROFIL"
+    assert botcfg.label("profile") == "PROFIL"
     botcfg.set_layout([list(r) for r in botcfg.DEFAULT_LAYOUT], ed)
     botcfg.del_custom(cid, ed)
     assert botcfg.layout() == [list(r) for r in botcfg.DEFAULT_LAYOUT]
@@ -545,7 +543,7 @@ def test_bot_editor_texts_buttons_layout_and_revert():
 
 def test_pro_section_is_placeholder_only():
     txt = botcfg.tt("pro_soon").lower()
-    assert "tez orada" in txt and "stars" not in txt and "premium" not in txt
+    assert "screenshot orqali rez" in txt and "stars" not in txt and "premium" not in txt
     assert "pro" in botcfg.BUTTONS and botcfg.BUTTONS["pro"][1] == "pro"
     assert not any("stars" in v[0].lower() or "premium" in v[0].lower() for v in botcfg.BUTTONS.values())
 

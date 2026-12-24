@@ -70,8 +70,21 @@ def test_model_fallback(monkeypatch):
     assert out["kind"] == "result" and calls[-1] == ai_vision.models()[1]
 
 
+def test_ai_needs_admin_permission_even_with_key(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    ai_vision.set_admin_enabled(False)
+    assert not ai_vision.available() and ai_vision.status() == "admin yoqmagan"
+    ai_vision.set_admin_enabled(True)
+    try:
+        assert ai_vision.available()
+    finally:
+        ai_vision.set_admin_enabled(False)
+
+
 def test_pro_flow_with_ai_parallel(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "k")
+    ai_vision.set_admin_enabled(True)
+    monkeypatch.setattr(ai_vision, "admin_enabled", lambda: True)
     names = ["roster1", "roster2", "res1", "res2", "res3"]
     blobs = {n: (FIX / f"{n}.jpg").read_bytes() for n in names}
     by_sha = {hashlib.sha256(b).hexdigest(): n for n, b in blobs.items()}

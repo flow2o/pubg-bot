@@ -36,7 +36,7 @@ ADMIN = [("stats", "Statistika"), ("broadcast", "Xabar yuborish"), ("ban", "Blok
          ("pro", "PRO ruxsatlari"), ("logs", "Xatolar tarixi"), ("ping", "Bot tezligi"), ("tugma", "Tugmalarni tahrirlash"),
          ("backup", "Zaxira nusxa"), ("version", "Versiya"), ("hosts", "Hostlar ro'yxati"), ("addhost", "Host qo'shish"),
          ("delhost", "Host o'chirish"), ("addadmin", "Admin qo'shish"), ("deladmin", "Admin o'chirish"),
-         ("settext", "Matnni o'zgartirish"), ("avto", "AVTO XABAR")]
+         ("settext", "Matnni o'zgartirish"), ("avto", "AVTO XABAR"), ("ai", "AI o'qishni yoqish/o'chirish")]
 
 
 def _cmds(rows):
@@ -127,6 +127,19 @@ async def c_profile(message: Message):
     """Profil: menyudagi 👤 PROFIL bilan bir xil (bitta joyda)."""
     import menu_ui
     await message.answer(menu_ui.profile_text(message.from_user.id), reply_markup=menu_ui.profile_kb())
+
+
+@router.message(Command("ai"))
+async def c_ai(message: Message):
+    """AI (Gemini) bilan screenshot o'qishni admin yoqadi/o'chiradi. Kalit bo'lsa ham o'zi yoqilmaydi."""
+    import ai_vision
+    if not common.is_admin(message.from_user.id):
+        return
+    parts = (message.text or "").split()
+    if len(parts) == 2 and parts[1].lower() in ("on", "off"):
+        ai_vision.set_admin_enabled(parts[1].lower() == "on")
+    await message.answer(f"🤖 AI ko'rish: <b>{ai_vision.status()}</b>\n<code>/ai on</code> · <code>/ai off</code>\n"
+                         "AI o'chiq bo'lsa lokal OCR ishlaydi; hisob-kitob buzilmaydi.")
 
 
 @router.message(Command("back", "orqaga"))
@@ -325,7 +338,7 @@ async def c_ping(message: Message):
     rt = (time.perf_counter() - t0) * 1000
     try:
         import ai_vision
-        ai = "yoqilgan (" + ", ".join(ai_vision.models()[:1]) + ")" if ai_vision.available() else "o'chiq (kalit yo'q), lokal OCR"
+        ai = ai_vision.status() + (" (" + ai_vision.models()[0] + ")" if ai_vision.available() else ", lokal OCR")
         await sent.edit_text(f"🏓 Pong\nTelegram → bot: <b>{max(lag, 0):.0f} ms</b>\nBot → Telegram (yuborish): <b>{rt:.0f} ms</b>\n🤖 AI ko'rish: <b>{ai}</b>")
     except Exception:
         pass

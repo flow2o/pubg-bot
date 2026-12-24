@@ -1,4 +1,6 @@
 """Pts hisoblagich uchun baza jadvallari va so'rovlar (turnir, jamoa, o'yin, bonus/jarima)."""
+from contextlib import nullcontext
+
 import db
 import ptscalc
 
@@ -371,6 +373,11 @@ def shot_match(tid: int, sha: str):
 
 
 def commit_match(tid: int, num: int, entries, players, roster: dict, shas, replace_mid: int | None = None) -> int:
+    with getattr(conn, "lock", nullcontext()):          # boshqa oqim tranzaksiya o'rtasiga kira olmasin
+        return _commit_match(tid, num, entries, players, roster, shas, replace_mid)
+
+
+def _commit_match(tid: int, num: int, entries, players, roster: dict, shas, replace_mid: int | None = None) -> int:
     """Tasdiqlangan matchni BITTA atomik tranzaksiyada yozadi.
 
     entries: [(team_id, place, kills)]; players: [(slot, nik, kills)]; roster: {slot: [nik]};

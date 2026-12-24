@@ -3,3 +3,9 @@ bot.db
 .session_key
 __pycache__/
 *.pyc
+.pytest_cache/
+backup-tmp.db
+backups/
+*.db-journal
+*.db-wal
+*.db-shm

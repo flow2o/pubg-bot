@@ -584,7 +584,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: community-3 (v17.3 + community + AVTO XABAR + Gemini, stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: community-4 (audit: SQLite lock, lease, AI gate, toza menyu, stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
@@ -693,18 +693,25 @@ async def main():
         asyncio.create_task(notifier.loop(bot)),            # tizim xabarlari navbati
         asyncio.create_task(giveaway_ui.loop(bot)),         # konkurslarni avtomatik yakunlash
         asyncio.create_task(referral_ui.recheck_loop(bot)), # referal obunasini davriy qayta tekshirish
+        asyncio.create_task(cmds.menu_loop(bot)),           # «/» menyusi: ommaviy / host / admin
     ]
     try:
-        asyncio.create_task(cmds.menu_loop(bot))  # «/» menyusi: ommaviy / host / admin
+        import secure
+        for w in secure.health():
+            logging.warning("DIQQAT: %s", w)
+            for aid in ADMIN_IDS[:1]:
+                try:
+                    await bot.send_message(aid, "⚠️ <b>Server ogohlantirishi</b>\n" + w)
+                except Exception:
+                    pass
         # chat_member hodisalari (kanaldan chiqish) faqat allowed_updates da so'ralsa keladi
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
-        for t in bg_tasks:
+        all_tasks = bg_tasks + [backup_task, uptime_task, auto_task]
+        for t in all_tasks:
             t.cancel()
-        backup_task.cancel()
-        uptime_task.cancel()
-        auto_task.cancel()
-        await auto_message_scheduler.shutdown()
+        await asyncio.gather(*all_tasks, return_exceptions=True)   # fon vazifalar to'liq to'xtaguncha kutamiz
+        await auto_message_scheduler.shutdown(release=True)
         uptime.flush()
         try:
             if not backup.is_fresh():

@@ -3,6 +3,12 @@ services:
     name: pubg-bot
     runtime: docker
     plan: free
+    # DIQQAT: bepul tarifda disk yo'q, bot.db va .session_key har deployda o'chadi.
+    # Doimiy saqlash uchun pullik tarifga o'ting va quyidagini yoqing (DATA_DIR=/data bilan mos):
+    # disk:
+    #   name: data
+    #   mountPath: /data
+    #   sizeGB: 1
     healthCheckPath: /health
     envVars:
       - key: BOT_TOKEN

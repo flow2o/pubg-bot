@@ -51,8 +51,30 @@ def api_key() -> str:
     return os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_GENERATIVE_AI_API_KEY") or ""
 
 
+def admin_enabled() -> bool:
+    """AI faqat admin yoqqandan keyin ishlaydi (kalit borligining o'zi yetmaydi). Standart: o'chiq."""
+    try:
+        import db
+        return db.get_text("ai_vision_on", "0") == "1"
+    except Exception:
+        return False
+
+
+def set_admin_enabled(on: bool) -> None:
+    import db
+    db.set_text("ai_vision_on", "1" if on else "0")
+
+
+def status() -> str:
+    if not api_key():
+        return "kalit yo'q"
+    if os.getenv("AI_VISION", "1") == "0":
+        return "o'chirilgan (AI_VISION=0)"
+    return "yoqilgan" if admin_enabled() else "admin yoqmagan"
+
+
 def available() -> bool:
-    return bool(api_key()) and os.getenv("AI_VISION", "1") != "0"
+    return bool(api_key()) and os.getenv("AI_VISION", "1") != "0" and admin_enabled()
 
 
 def models() -> list[str]:

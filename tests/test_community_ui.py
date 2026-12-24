@@ -164,9 +164,7 @@ async def test_grace_user_can_skip_then_blocked_after_grace():
 def test_main_menu_layout_and_admin_button():
     user = mk()
     kb = common.community_kb(user)
-    assert labels(kb) == [["🎮 FOR HOST"], ["🌐 SCRIMS KANALLAR & FREE AGENTS"], ["👤 PROFIL"], ["💎 PRO", "📞 YORDAM"],
-                          ["👥 REFERAL", "🎁 GIVEAWAY"]] or labels(kb)[:5] == [["🎮 FOR HOST"], ["🌐 SCRIMS KANALLAR & FREE AGENTS"],
-                                                                              ["👤 PROFIL"], ["💎 PRO", "📞 YORDAM"], ["👥 REFERAL", "🎁 GIVEAWAY"]]
+    assert labels(kb) == [["FOR HOST"], ["SCRIMS & FREE AGENTS"], ["PROFIL", "GIVEAWAY"], ["REFERAL", "YORDAM"]] or labels(kb)[:4] == [["FOR HOST"], ["SCRIMS & FREE AGENTS"], ["PROFIL", "GIVEAWAY"], ["REFERAL", "YORDAM"]]
     flat = [b for r in labels(kb) for b in r]
     assert common.BTN_ADMIN not in flat                                  # oddiy foydalanuvchiga admin tugmasi ko'rinmaydi
     assert not any("stars" in b.lower() or "premium" in b.lower() for b in flat)
@@ -177,7 +175,7 @@ def test_main_menu_layout_and_admin_button():
 async def test_for_host_is_open_to_everyone_and_simple():
     plain = mk()                                         # oddiy ro'yxatdan o'tgan foydalanuvchi (host roli yo'q)
     assert common.is_host(plain) and db.get_role(plain) == "user"
-    m = FM(plain, text="🎮 FOR HOST")
+    m = FM(plain, text="FOR HOST")
     await menu_ui.open_host(m, State())
     flat = [b for r in labels(m.sent[-1][1]) for b in r]
     # sodda menyu: asosiy amallar + qo'llanma + asosiy menyu; admin/AI/aloqa/kanallar bu yerda yo'q
@@ -194,7 +192,7 @@ async def test_for_host_is_open_to_everyone_and_simple():
     botcfg.set_cfg("host_open", "0", 9001)
     try:
         assert not common.is_host(plain) and common.is_host(mk(role="host"))
-        m = FM(plain, text="🎮 FOR HOST")
+        m = FM(plain, text="FOR HOST")
         await menu_ui.open_host(m, State())
         assert "tasdiqlangan hostlar" in m.sent[-1][0] and labels(common.main_kb(plain)) == labels(common.community_kb(plain))
     finally:
@@ -245,16 +243,16 @@ async def test_profile_command_matches_menu_profile():
 
 
 async def test_pro_section_placeholder_only():
-    m = FM(mk(), text="💎 PRO")
+    m = FM(mk(), text="PRO")
     await menu_ui.open_pro(m, State())
     t = m.sent[-1][0]
-    assert "tez orada" in t and [b.text for r in m.sent[-1][1].inline_keyboard for b in r] == ["🏠 Asosiy menyu"]   # faqat «orqaga» tugmasi
+    assert "Screenshot orqali rez" in t and [b.text for r in m.sent[-1][1].inline_keyboard for b in r] == ["🏠 Asosiy menyu"]   # faqat «orqaga» tugmasi
 
 
 async def test_profile_shows_own_data_only_masked_phone():
     uid = mk()
     activity.log(uid, "host_post", "Erangel")
-    m = FM(uid, text="👤 PROFIL")
+    m = FM(uid, text="PROFIL")
     await menu_ui.open_profile(m, State())
     t = m.sent[-1][0]
     full = reg.get_phone(uid)

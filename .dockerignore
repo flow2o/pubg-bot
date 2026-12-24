@@ -3,3 +3,7 @@
 bot.db
 .session_key
 __pycache__
+tests
+.pytest_cache
+*.zip
+backup-tmp.db

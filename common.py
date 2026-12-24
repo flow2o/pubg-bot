@@ -175,8 +175,17 @@ def btn_override_reset_cache() -> None:
     _OV["t"] = 0.0
 
 
+_CTA = __import__("re").compile(r"tasdiq|bekor|pauza|e.lon qilish|g.olib|o.chir|yakunla|to.xtat|ha,|shubha", __import__("re").I)
+
+
+def _calm(text: str, style):
+    """Rang faqat muhim amal tugmalarida (tasdiqlash, bekor qilish, pauza, g'olib...) qoladi; qolganlari oddiy."""
+    return style if style and _CTA.search(text) else None
+
+
 def _ov(text: str, style, inline: bool):
     SEEN_BUTTONS.setdefault(text, inline)
+    style = _calm(text, style)
     o = btn_overrides().get(text)
     emoji = None
     if o:

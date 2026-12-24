@@ -29,16 +29,22 @@ ACTIONS = {
 
 # kalit -> (standart nom, funksiya)
 BUTTONS = {
-    "host": ("🎮 FOR HOST", "host"),
-    "scrims": ("🌐 SCRIMS KANALLAR & FREE AGENTS", "scrims"),
-    "profile": ("👤 PROFIL", "profile"),
-    "referral": ("👥 REFERAL", "referral"),
-    "giveaway": ("🎁 GIVEAWAY", "giveaway"),
-    "pro": ("💎 PRO", "pro"),
-    "help": ("📞 YORDAM", "help"),
-    "automsg": ("📢 AVTO XABAR", "automsg"),
+    "host": ("FOR HOST", "host"),
+    "scrims": ("SCRIMS & FREE AGENTS", "scrims"),
+    "profile": ("PROFIL", "profile"),
+    "referral": ("REFERAL", "referral"),
+    "giveaway": ("GIVEAWAY", "giveaway"),
+    "pro": ("PRO", "pro"),
+    "help": ("YORDAM", "help"),
+    "automsg": ("AVTO XABAR", "automsg"),
 }
-DEFAULT_LAYOUT = [["automsg"], ["host"], ["scrims"], ["profile"], ["pro", "help"], ["referral", "giveaway"]]
+# Eski (emojili) nomlar: telefonlarda eski pastki menyu qotib qolgan bo'lsa ham tugma ishlashda davom etadi
+LEGACY_LABELS = {
+    "host": ["🎮 FOR HOST"], "scrims": ["🌐 SCRIMS KANALLAR & FREE AGENTS"], "profile": ["👤 PROFIL"],
+    "referral": ["👥 REFERAL"], "giveaway": ["🎁 GIVEAWAY"], "pro": ["💎 PRO"], "help": ["📞 YORDAM"],
+    "automsg": ["📢 AVTO XABAR"],
+}
+DEFAULT_LAYOUT = [["automsg"], ["host"], ["scrims"], ["profile", "giveaway"], ["referral", "help"]]
 BTN_HOME_DEFAULT = "🏠 Asosiy menyu"
 
 # kalit -> (admin uchun nomi, standart matn). {name} kabi o'rinbosarlar faqat ko'rsatilgan joyda ishlaydi.
@@ -60,24 +66,24 @@ TEXTS = {
     "phone_required": ("Raqam talab qilinadi", "🔒 Botdan foydalanish uchun avval telefon raqamingizni ulashing. "
                        "Pastdagi tugmani bosing."),
     "banned": ("Bloklangan foydalanuvchi", "⛔ Siz botdan foydalanishdan cheklangansiz. Savollar uchun adminga yozing."),
-    "host_intro": ("FOR HOST izohi", "<b>🎮 FOR HOST</b>: turnir o'tkazish uchun hamma vosita.\n\n"
+    "host_intro": ("FOR HOST izohi", "<b>FOR HOST</b>: turnir o'tkazish uchun hamma vosita.\n\n"
                    "📮 <b>Post yaratish</b>: lobby ID va parollar bilan post\n📊 <b>Natija hisoblash</b>: PTS, rez (screenshot), "
                    "Overall, Top 5 Fraggers\n🎰 <b>Slot nomlari</b> · ✏️ <b>Postni tuzatish</b> · ⚙️ <b>Sozlamalar</b>\n"
                    "⏱ <b>+4…+11</b>: post vaqti\n\nQaytish: «🏠 Asosiy menyu»."),
-    "host_denied": ("FOR HOST yopiq bo'lganda", "<b>🎮 FOR HOST</b>\nBu bo'lim hozircha faqat tasdiqlangan hostlar uchun. "
+    "host_denied": ("FOR HOST yopiq bo'lganda", "<b>FOR HOST</b>\nBu bo'lim hozircha faqat tasdiqlangan hostlar uchun. "
                     "Host bo'lish uchun admin bilan bog'laning yoki <b>REFERAL</b> orqali HOST SLOT yutib oling."),
-    "scrims_intro": ("Scrims bo'limi", "<b>🌐 SCRIMS KANALLAR & FREE AGENTS</b>\nBo'limni tanlang:"),
-    "referral_intro": ("Referal izohi", "<b>👥 REFERAL</b>\nDo'stlaringizni taklif qiling: har bir <b>haqiqiy</b> "
+    "scrims_intro": ("Scrims bo'limi", "<b>SCRIMS & FREE AGENTS</b>\nBo'limni tanlang:"),
+    "referral_intro": ("Referal izohi", "<b>REFERAL</b>\nDo'stlaringizni taklif qiling: har bir <b>haqiqiy</b> "
                        "referal (ro'yxatdan o'tgan va majburiy kanallarda qolgan) hisobga olinadi."),
-    "giveaway_intro": ("Giveaway izohi", "<b>🎁 GIVEAWAY</b>\nO'z konkursingizni yarating yoki qatnashing."),
+    "giveaway_intro": ("Giveaway izohi", "<b>GIVEAWAY</b>\nO'z konkursingizni yarating yoki qatnashing."),
     "giveaway_rules": ("Giveaway qoidalari", "<b>Tashkilotchi qoidalari</b>\n• Sovrinni g'oliblarga berish uchun "
                        "<b>faqat tashkilotchi javobgar</b>. Bot sovrinni bermaydi va kafolatlamaydi.\n"
                        "• Sovrin va shartlar postda ochiq ko'rsatiladi.\n• Spam, aldov va soxta konkurs taqiqlanadi; "
                        "admin shubhali konkursni to'xtatishi mumkin.\n• G'oliblar tasodifiy tanlanadi va natija "
                        "saqlanadi."),
-    "pro_soon": ("PRO bo'limi (tez orada)", "💎 <b>PRO</b>\n\nPRO bo'limi <b>tez orada ishga tushadi!</b>\n"
-                 "U orqali botdan qo'shimcha imkoniyatlardan foydalana olasiz. Yangiliklarni kuzatib boring."),
-    "help": ("Yordam matni", "<b>📞 YORDAM</b>\nSavol yoki muammo bo'lsa adminga yozing. Bot ishlamasa /start bosing."),
+    "pro_soon": ("PRO bo'limi (yo'naltiruvchi matn)", "<b>PRO</b>\n\nScreenshot orqali rez va fraggers hozir hamma hostlar uchun ochiq: "
+                 "<b>FOR HOST</b> bo'limida «Screenshot orqali rez va fraggers» tugmasini bosing."),
+    "help": ("Yordam matni", "<b>YORDAM</b>\nSavol yoki muammo bo'lsa adminga yozing. Bot ishlamasa /start bosing."),
     "error": ("Umumiy xatolik", "⚠️ Xatolik yuz berdi. Qayta urinib ko'ring yoki /start bosing."),
 }
 LANGS = ("uz", "ru", "en")
@@ -260,6 +266,12 @@ def layout() -> list[list[str]]:
         raw = [["automsg"]] + [list(r) for r in raw]   # yangi bo'lim eski (saqlangan) menyuning BOSHIGA qo'shiladi
         set_raw("menu_layout", json.dumps(raw), None, record=False)
         set_raw("cfg:automsg_added", "1", None, record=False)
+    if not get("cfg:pro_unlisted_v1"):
+        # PRO tugmasi «tez orada» deb turardi, haqiqiy funksiya (screenshot rez) esa FOR HOST ichida: asosiy menyudan olinadi
+        raw = [[k for k in r if k != "pro"] for r in raw]
+        raw = [r for r in raw if r]
+        set_raw("menu_layout", json.dumps(raw), None, record=False)
+        set_raw("cfg:pro_unlisted_v1", "1", None, record=False)
     seen, rows = set(), []
     known = set(BUTTONS) | {"c:" + i for i in customs()}
     for row in raw:
@@ -364,9 +376,9 @@ def _sync_menu_texts() -> None:
     except Exception:
         return
     for k in list(BUTTONS) + ["c:" + i for i in customs()]:
-        t = label(k)
-        if t not in MENU_TEXTS:
-            MENU_TEXTS.append(t)
+        for t in [label(k)] + LEGACY_LABELS.get(k, []):
+            if t not in MENU_TEXTS:
+                MENU_TEXTS.append(t)
     h = home_label()
     if h not in MENU_TEXTS:
         MENU_TEXTS.append(h)
@@ -395,7 +407,7 @@ class Btn(Filter):
 
     async def __call__(self, message) -> bool:
         t = getattr(message, "text", None)
-        return bool(t) and t == label(self.key)
+        return bool(t) and (t == label(self.key) or t in LEGACY_LABELS.get(self.key, ()))
 
 
 class HomeBtn(Filter):

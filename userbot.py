@@ -439,7 +439,9 @@ async def ub_callback(cb: CallbackQuery, state: FSMContext):
             "• Istalgan payt uzishingiz mumkin: bu yerdan yoki Telegram > Sozlamalar > "
             "Qurilmalar orqali \"PUBG Host Bot\" seansini tugatib.\n"
             "• Akkauntga Telegram cheklov qo'yishi mumkin (spam deb hisoblansa). "
-            "Faqat o'z turnir chatlaringizga yuboring.\n\n"
+            "Faqat o'z turnir chatlaringizga yuboring.\n"
+            "• Bot yuborib bo'lingan xabarni o'zi o'chira olmaydi: xato ketsa, uni chatdan o'zingiz o'chirasiz.\n"
+            "• Imkon bo'lsa asosiy akkauntingiz o'rniga <b>alohida ishchi akkaunt</b> ulang.\n\n"
             "Davom etasizmi?",
             _kb([[_btn("Roziman, davom etish", "ub:consent")]]),
         )

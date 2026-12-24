@@ -450,7 +450,7 @@ async def begin(msg, state: FSMContext, bot: Bot, uid: int, tid: int, act: str =
     text = INTRO.format(title=e(t["title"]), mlab=_mlab(tid, mnum),
                         rep=" (<i>mavjud natijani almashtirish</i>)" if rep else "") + (PRO_NOTE if pro_beta() else "")
     text += ("\n\n⚡ <b>AI rejimi yoqilgan</b>: rasmlar parallel va aniq o'qiladi." if ai_vision.available()
-             else "\n\n⚠️ AI kaliti ulanmagan: lokal OCR ishlaydi (sekinroq, nik aniqligi pastroq).")
+             else "\n\nLokal OCR ishlayapti (AI o'qish o'chiq). Rasmlarni <b>fayl (Document)</b> qilib yuborsangiz aniqroq o'qiladi.")
     sm = await msg.answer(text, reply_markup=collect_kb(tid, 0))
     p["status"] = {"chat": sm.chat.id, "mid": sm.message_id}
     _save(uid, tid, p)

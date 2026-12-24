@@ -63,6 +63,11 @@ def init() -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             owner_id INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS auto_message_lease(
+            name TEXT PRIMARY KEY,
+            owner TEXT NOT NULL,
+            expires_ts INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS auto_message_chats(
             job_id INTEGER NOT NULL,
             chat_id INTEGER NOT NULL,
@@ -125,6 +130,27 @@ def init() -> None:
 
 def now() -> int:
     return int(time.time())
+
+
+def acquire_lease(owner: str, ttl: int = 30, name: str = "scheduler") -> bool:
+    """Bir nechta nusxa ishga tushsa (Render deploy paytida eski va yangi) faqat bittasi yuboradi.
+    Ijara `ttl` soniyaga beriladi va har tickda uzaytiriladi; egasi o'lsa, ijara o'zi tugaydi."""
+    import migrations
+    t = now()
+    with migrations.tx(conn):
+        row = conn.execute("SELECT owner, expires_ts FROM auto_message_lease WHERE name=?", (name,)).fetchone()
+        if row and row["owner"] != owner and row["expires_ts"] > t:
+            return False
+        conn.execute(
+            "INSERT INTO auto_message_lease(name, owner, expires_ts) VALUES(?,?,?) "
+            "ON CONFLICT(name) DO UPDATE SET owner=excluded.owner, expires_ts=excluded.expires_ts",
+            (name, owner, t + ttl))
+    return True
+
+
+def release_lease(owner: str, name: str = "scheduler") -> None:
+    conn.execute("DELETE FROM auto_message_lease WHERE name=? AND owner=?", (name, owner))
+    conn.commit()
 
 
 def is_allowed(uid: int) -> bool:

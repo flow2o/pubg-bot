@@ -28,6 +28,25 @@ def _key() -> str:
     return key
 
 
+def health() -> list[str]:
+    """Ishga tushganda kalit/disk xavfini ko'rsatadi (ogohlantirishlar ro'yxati; bo'sh bo'lsa hammasi joyida)."""
+    warns: list[str] = []
+    path = db.DATA_DIR / ".session_key"
+    if not os.getenv("SESSION_KEY"):
+        if path.exists() and not path.read_text().strip():
+            warns.append(".session_key fayli bo'sh: shifrlangan raqam/sessiyalar o'qilmaydi. SESSION_KEY ni Environment'ga qo'ying.")
+        if os.getenv("PORT"):
+            warns.append("SESSION_KEY Environment'da yo'q: disk doimiy bo'lmasa kalit qayta ishga tushganda yo'qoladi.")
+    try:
+        _fernet()
+    except Exception:
+        warns.append("Shifrlash kaliti yaroqsiz (Fernet kaliti 44 belgi bo'lishi kerak).")
+    if os.getenv("PORT") and str(db.DATA_DIR) == "/data" and not os.path.ismount("/data"):
+        warns.append("DATA_DIR=/data doimiy disk emas: baza va kalit har deployda o'chishi mumkin. Render'da Disk ulang (mount: /data) "
+                     "yoki zaxirani muntazam saqlang.")
+    return warns
+
+
 def _fernet():
     from cryptography.fernet import Fernet
     return Fernet(_key().encode())

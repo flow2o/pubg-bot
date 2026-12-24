@@ -1,0 +1,38 @@
+# AUDIT (community-4) — nima tuzatildi, nima qoldi
+
+Faqat shu zipdagi kodda ko'rilgan va testlangan narsalar yozilgan. Telegram/Telethon/Gemini bilan jonli sinov bu yerda o'tkazilmagan.
+
+## 1. Tuzatildi
+| Fayl | Daraja | Muammo | Yechim |
+|---|---|---|---|
+| `db.py`, `migrations.py`, `ptsdb.py` | P0 | Bitta umumiy SQLite ulanishida oqimlar bir-birining tranzaksiyasiga kirib, "cannot start a transaction within a transaction" / "API misuse" chiqardi (referal, giveaway parallel testlari tasodifan yiqilardi) | `LockedConnection` (RLock), `migrations.tx` va `commit_match` butun blok davomida qulfni ushlaydi, `busy_timeout=30s`. 12 oqimli stress-test qo'shildi, 78 testning hammasi ketma-ket 4 marta o'tdi |
+| `auto_message_scheduler.py`, `auto_message_db.py` | High | Deployda eski va yangi nusxa bir vaqtda ishlasa, xabar ikki marta ketishi mumkin edi | DB ijarasi (lease, 30 s, har tickda uzaytiriladi); ijarani yo'qotgan nusxa o'z vazifalarini to'xtatadi |
+| `auto_message_ui.py`, `auto_message.py` | High | Favqulodda to'xtatish yo'q edi | «🚨 FAVQULODDA PAUZA» tugmasi (bir bosishda; bosh admin hammasini, oddiy admin faqat o'zinikini). Sender har xabardan oldin holatni tekshiradi, shuning uchun keyingi xabar ketmaydi |
+| `ai_vision.py`, `admin_ui.py`, `cmds.py`, `pro.py` | High | `GEMINI_API_KEY` borligining o'zi AI ni yoqardi | AI faqat admin yoqsa ishlaydi: admin panel «AI o'qish» tugmasi yoki `/ai on` · `/ai off`. Standart: o'chiq (lokal OCR). `/ping` holatni ko'rsatadi |
+| `common.py` | Medium | Deyarli hamma tugma rangli edi | Rang faqat tasdiqlash, bekor qilish, pauza, g'olib, o'chirish, yakunlash tugmalarida; admin «Bot muharriri»da qo'lda bergan rang saqlanadi |
+| `botcfg.py` | Medium | Asosiy menyu emojiga to'la edi; PRO tugmasi «tez orada» deydi, aslida screenshot rez FOR HOST ichida | Yangi menyu: FOR HOST · SCRIMS & FREE AGENTS · PROFIL + GIVEAWAY · REFERAL + YORDAM (+ AVTO XABAR adminga). PRO menyudan olindi (bir martalik), uning matni FOR HOST ichidagi tugmaga yo'naltiradi. Eski emojili nomlar ham ishlaydi (telefonda eski klaviatura qotib qolmasin) |
+| `bot.py` | Medium | `menu_loop` fon vazifasi to'xtatilmasdi; to'xtashda vazifalar kutilmasdi | Barcha fon vazifalar bekor qilinib `gather` bilan kutiladi, scheduler ijarasi bo'shatiladi |
+| `secure.py`, `bot.py` | High | Kalit/disk muammosi indamay o'tardi | Ishga tushganda tekshiradi (bo'sh `.session_key`, yaroqsiz kalit, `SESSION_KEY` yo'qligi, `/data` doimiy disk emasligi) va birinchi adminga ogohlantirish yuboradi |
+| `backup.py` | Medium | Buzilgan yoki bo'sh zaxira yuborilishi mumkin edi | `PRAGMA integrity_check` va hajm tekshiruvi; yomon nusxa yuborilmaydi |
+| `userbot.py` | Medium | Rozilik matnida xabarni qaytarib bo'lmasligi va ishchi akkaunt tavsiyasi yo'q | Ikki qator qo'shildi |
+| `render.yaml`, `.dockerignore`, `.gitignore` | Medium | Bepul tarifda disk yo'q, Dockerfile esa `/data` ishlatadi | Izoh va tayyor `disk:` bloki qo'shildi (pullik tarif kerak); testlar va vaqtinchalik fayllar image va gitdan chiqarildi |
+| `tests/` | — | i18n va yangi funksiyalar testsiz | `tests/test_audit_fixes.py`: tx stress, lease, favqulodda pauza, AI ruxsati, rang siyosati, eski nomlar, i18n (tuzilma, o'rin belgilari, zid tarjima) |
+
+## 2. Hali qilinmagan (ochiq)
+- **Render'da doimiy saqlash**: bepul tarifda baza har deployda o'chadi. Haqiqiy yechim: pullik tarif + disk, yoki tashqi PostgreSQL (kodni o'zgartirish kerak, bu bosqichda qilinmadi). Hozircha ogohlantirish va zaxira bor.
+- **Kod parchalash** (`pts.py` 1559, `auto_message_ui.py`, `admin_ui2.py`, `pro.py`): xavfli katta o'zgarish, jonli sinovsiz boshlanmadi. Tartib: avval `pts.py` ni (turnir yaratish / jamoalar / natijalar / render) alohida modullarga, har bosqichda testlar bilan.
+- **`admin*.py` dublikatlari**, SUPER ADMIN / oddiy admin ajratishni `perms.py` ga yig'ish: ko'rilmadi (faqat `admin_ui.py` ga tegildi).
+- **Avto xabar**: guruh/kanalni ajratish, "faqat a'zo bo'lingan chatlar" tekshiruvi, idempotent yuborish: mavjud kodda qisman bor (preview, pauza, limitlar 50 guruh / 500 kun / 5 s / min 5 daqiqa / 120 daqiqa, restartdan keyin tiklash), lekin jonli Telethon bilan tekshirilmagan.
+- **OCR/PTS**: ishonchlilik foizi, faqat bitta xato rasmni qayta o'qish, audit tarixi: qisman bor (shubhali kill belgisi, tahrirlash, atomik tasdiqlash). `ptscalc.py` ni turnir reglamentiga moslash uchun reglamentning o'zi kerak.
+- **Referal hisoboti, giveaway javob muddati / qayta tanlash / topshirish tasdig'i**: yozilmadi.
+- **`request_id` / `match_id` loglari**, `requirements.txt` versiyalarini mahkamlash (tarmoq bo'lmagani uchun mavjud versiyalarni tekshirib bo'lmadi).
+- **Host menyusidagi** (`FOR HOST` ichidagi) tugmalar hali emojili.
+- `tests/test_auto_message.py` sandbox'da `telethon` yo'qligi uchun ishga tushmadi; o'zingizda `pip install telethon pytest && python -m pytest -q` bilan ishga tushiring.
+
+## 3. Tekshiruv buyruqlari
+```
+python -m compileall -q .
+python -m pytest -q                       # telethon o'rnatilgan bo'lsa test_auto_message ham ishlaydi
+python -m pytest -q tests/test_audit_fixes.py
+```
+Jonli smoke-test: `/ping` (AI holati), `/start`, menyuda tugmalar, `/back`, admin panel → «AI o'qish» va «Screenshot rez», AVTO XABAR → «Sinov» (bitta guruhda).

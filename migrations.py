@@ -10,7 +10,7 @@ Qoidalar:
 import logging
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -26,15 +26,16 @@ def tx(conn: sqlite3.Connection):
     Ketma-ket (bir vaqtdagi) so'rovlar bir-birining orasiga kirmasligi uchun mukofot/limit
     amallarida shuni ishlating.
     """
-    conn.commit()
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        yield conn
-    except BaseException:
-        conn.rollback()
-        raise
-    else:
+    with getattr(conn, "lock", nullcontext()):      # butun blok davomida boshqa oqim tranzaksiyaga kira olmaydi
         conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+        except BaseException:
+            conn.rollback()
+            raise
+        else:
+            conn.commit()
 
 
 def exec_script(conn: sqlite3.Connection, script: str) -> None:
