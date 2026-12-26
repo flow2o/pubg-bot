@@ -437,9 +437,10 @@ def test_mute_with_reply_and_duration(answers):
     reply = _tg_msg(MEMBER, "salom", name="Bezovta", mid=7)
     cmd_msg = _tg_msg(ACTOR, "/mute 2h", name="Admin", reply=reply, mid=8)
     run(guard_ui.on_admin_command(cmd_msg, CommandObject(prefix="/", command="mute", args="2h"), bot))
-    assert bot.names() == ["restrict"]
+    assert bot.names() == ["restrict", "send"]
     assert bot.calls[0][2] == MEMBER and bot.calls[0][3] is guard.MUTED and bot.calls[0][4] is not None
-    assert "2 soat" in answers[-1] and "Bezovta" in answers[-1]
+    notice = bot.calls[1][2]
+    assert "2 soat" in notice and "Admin" in notice     # natija guruhda, 30 soniyadan keyin o'chadi
 
 
 def test_mute_without_duration_shows_buttons(answers, monkeypatch):
@@ -449,16 +450,20 @@ def test_mute_without_duration_shows_buttons(answers, monkeypatch):
     cmd_msg = _tg_msg(ACTOR, "/mute", name="Admin", reply=reply, mid=10)
     captured = {}
 
-    async def fake_answer(self, text, reply_markup=None, **kw):
+    async def fake_send(chat_id, text, reply_markup=None, **kw):
+        captured["to"] = chat_id           # tugmalar adminning lichkasiga boradi
         captured["markup"] = reply_markup
-        answers.append(text)
         return SimpleNamespace(message_id=1)
 
-    monkeypatch.setattr(Message, "answer", fake_answer)
+    bot.send_message = fake_send
     run(guard_ui.on_admin_command(cmd_msg, CommandObject(prefix="/", command="mute", args=None), bot))
     assert bot.names() == []            # hali cheklanmaydi: avval muddat tanlanadi
+    assert captured["to"] == ACTOR
     data = [b.callback_data for row in captured["markup"].inline_keyboard for b in row]
-    assert f"gg:mt:{CHAT}:{MEMBER}:7200" in data and f"gg:mt:{CHAT}:{MEMBER}:0" in data
+    labels = [b.text for row in captured["markup"].inline_keyboard for b in row]
+    assert f"gg:mt:{CHAT}:{MEMBER}:7200" in data and f"gg:mt:{CHAT}:{MEMBER}:43200" in data
+    assert f"gg:mt:{CHAT}:{MEMBER}:0" not in data and "Abadiy" not in labels
+    assert labels == ["30 daqiqa", "1 soat", "2 soat", "12 soat", "24 soat"]
 
 
 def test_non_admin_command_is_ignored(answers):
@@ -484,7 +489,7 @@ def test_ban_by_id_argument(answers):
     bot.status[ACTOR] = "administrator"
     cmd_msg = _tg_msg(ACTOR, "/ban 9500 1d", name="Admin", mid=15)
     run(guard_ui.on_admin_command(cmd_msg, CommandObject(prefix="/", command="ban", args="9500 1d"), bot))
-    assert bot.names() == ["ban"] and bot.calls[0][2] == 9500 and bot.calls[0][3] is not None
+    assert bot.names() == ["ban", "send"] and bot.calls[0][2] == 9500 and bot.calls[0][3] is not None
 
 
 def test_middleware_flood_deletes_and_blocks():

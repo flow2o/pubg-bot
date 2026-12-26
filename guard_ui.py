@@ -86,6 +86,13 @@ async def _safe_edit(cb: CallbackQuery, text: str, markup: InlineKeyboardMarkup 
         pass
 
 
+async def _delete_quiet(message: Message) -> None:
+    try:
+        await message.delete()
+    except Exception:   # xabar allaqachon o'chgan yoki huquq yo'q: asosiy amal davom etadi
+        pass
+
+
 def _kb(rows: list[list[tuple[str, str]]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=t, callback_data=d) for t, d in row] for row in rows
@@ -234,13 +241,20 @@ async def on_admin_command(message: Message, command: CommandObject, bot: Bot):
         if cmd in ("mute", "ban"):
             secs, rest = guard.parse_duration(rest)
             if secs is None and not rest and cmd == "mute":
-                # vaqt yozilmagan: muddat tugmalari
+                # vaqt yozilmagan: muddat tugmalari faqat adminning lichkasiga yuboriladi (guruhda ko'rinmaydi)
                 rows = [[(lbl, f"gg:mt:{chat.id}:{uid}:{s}") for lbl, s in row] for row in [
-                    [("15 daqiqa", 900), ("1 soat", 3600)],
-                    [("2 soat", 7200), ("1 kun", 86400)],
-                    [("Abadiy", 0)],
+                    [("30 daqiqa", 1800), ("1 soat", 3600)],
+                    [("2 soat", 7200), ("12 soat", 43200)],
+                    [("24 soat", 86400)],
                 ]]
-                await message.answer(f"{target_m} uchun muddatni tanlang:", reply_markup=_kb(rows))
+                ptext = f"{target_m} uchun muddatni tanlang (guruh: {escape(chat.title or '')}):"
+                try:
+                    await bot.send_message(actor.id, ptext, reply_markup=_kb(rows))
+                except TelegramAPIError:
+                    # admin botga lichkada /start bermagan bo'lsa, guruhda tugmalar chiqadi
+                    await message.answer(ptext, reply_markup=_kb(rows))
+                    return
+                await _delete_quiet(message)
                 return
             if secs is None:
                 if rest:
@@ -280,7 +294,8 @@ async def on_admin_command(message: Message, command: CommandObject, bot: Bot):
         await message.answer("⚠️ Amal bajarilmadi. Botda «A'zolarni cheklash» huquqi borligini tekshiring.")
         return
     gdb.log(chat.id, f"cmd_{cmd}", uid, f"by {actor.id}")
-    await message.answer(text)
+    await _delete_quiet(message)                       # buyruq xabari guruhda qolmasin
+    await guard.send_notice(bot, chat.id, text, ttl=30)  # natija 30 soniyadan keyin o'chadi
 
 
 @group_router.message(GROUP, Command("obuna", "obunaolib"))
@@ -355,14 +370,19 @@ async def on_mute_pick(cb: CallbackQuery, bot: Bot):
     if not await _can_manage(bot, cid, cb.from_user.id):
         await cb.answer("Bu tugma faqat adminlar uchun.", show_alert=True)
         return
+    await cb.answer()   # darhol javob: tugma tez ishlasin
+    actor_m = guard.mention(cb.from_user.id, cb.from_user.full_name)
+    target_m = f"<a href=\"tg://user?id={uid}\">foydalanuvchi</a>"
     try:
         await guard.restrict(bot, cid, uid, secs)
     except TelegramAPIError:
-        await cb.answer("Amal bajarilmadi. Botda huquq yetarli emasmi?", show_alert=True)
+        await _safe_edit(cb, "⚠️ Amal bajarilmadi. Botda «A'zolarni cheklash» huquqi borligini tekshiring.")
         return
-    await cb.answer("Bajarildi")
-    await _safe_edit(cb, f"🔇 <a href=\"tg://user?id={uid}\">foydalanuvchi</a> {guard.fmt_duration(secs)} "
-                         f"yozishdan cheklandi.\nAdmin: {guard.mention(cb.from_user.id, cb.from_user.full_name)}")
+    # admin lichkasidagi tasdiq (faqat admin ko'radi)
+    await _safe_edit(cb, f"✅ {target_m} {guard.fmt_duration(secs)} yozishdan cheklandi.")
+    # guruhdagi qisqa natija: 30 soniyadan keyin o'chadi
+    await guard.send_notice(bot, cid, f"🔇 {target_m} {guard.fmt_duration(secs)} yozishdan cheklandi.\n"
+                                      f"Admin: {actor_m}", ttl=30)
     gdb.log(cid, "cmd_mute", uid, f"by {cb.from_user.id}")
 
 
