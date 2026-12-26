@@ -63,6 +63,17 @@ def init() -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             owner_id INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS auto_message_accounts(
+            owner_id INTEGER PRIMARY KEY,
+            tg_id INTEGER NOT NULL DEFAULT 0,
+            username TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL DEFAULT '',
+            phone_mask TEXT NOT NULL DEFAULT '',
+            state TEXT NOT NULL DEFAULT 'ok',
+            flood_until INTEGER NOT NULL DEFAULT 0,
+            last_ok_ts INTEGER NOT NULL DEFAULT 0,
+            connected_ts INTEGER NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS auto_message_lease(
             name TEXT PRIMARY KEY,
             owner TEXT NOT NULL,
@@ -122,6 +133,9 @@ def init() -> None:
         """
     )
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(auto_message_jobs)")}
+    ccols = {r[1] for r in conn.execute("PRAGMA table_info(auto_message_chats)")}
+    if "kind" not in ccols:      # eski bazalar: guruh/kanal turi (bo'sh = guruh)
+        conn.execute("ALTER TABLE auto_message_chats ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
     for col, ddl in _JOB_COLS:
         if col not in cols:
             conn.execute(f"ALTER TABLE auto_message_jobs ADD COLUMN {col} {ddl}")
@@ -146,6 +160,75 @@ def acquire_lease(owner: str, ttl: int = 30, name: str = "scheduler") -> bool:
             "ON CONFLICT(name) DO UPDATE SET owner=excluded.owner, expires_ts=excluded.expires_ts",
             (name, owner, t + ttl))
     return True
+
+
+# ---------- akkaunt holati (avto xabar uchun) ----------
+
+def account_get(owner_id: int):
+    return conn.execute("SELECT * FROM auto_message_accounts WHERE owner_id=?", (owner_id,)).fetchone()
+
+
+def mask_phone(phone: str) -> str:
+    d = "".join(ch for ch in (phone or "") if ch.isdigit())
+    return f"+{d[:3]}{'*' * max(0, len(d) - 7)}{d[-4:]}" if len(d) >= 8 else ("+" + d if d else "")
+
+
+def account_save(owner_id: int, tg_id: int, username: str, name: str, phone: str) -> None:
+    conn.execute(
+        "INSERT INTO auto_message_accounts(owner_id, tg_id, username, name, phone_mask, state, flood_until, connected_ts) "
+        "VALUES(?,?,?,?,?,'ok',0,?) ON CONFLICT(owner_id) DO UPDATE SET tg_id=excluded.tg_id, username=excluded.username, "
+        "name=excluded.name, phone_mask=excluded.phone_mask, state='ok', flood_until=0, connected_ts=excluded.connected_ts",
+        (owner_id, tg_id, username or "", name or "", mask_phone(phone), now()))
+    conn.commit()
+
+
+def account_mark(owner_id: int, state: str | None = None, flood_until: int | None = None, ok: bool = False) -> None:
+    """Holat: 'ok' | 'expired'. Muvaffaqiyatli yuborishda ok=True (FloodWait tugagan hisoblanadi)."""
+    if not account_get(owner_id):
+        conn.execute("INSERT INTO auto_message_accounts(owner_id) VALUES(?)", (owner_id,))
+    if state is not None:
+        conn.execute("UPDATE auto_message_accounts SET state=? WHERE owner_id=?", (state, owner_id))
+    if flood_until is not None:
+        conn.execute("UPDATE auto_message_accounts SET flood_until=? WHERE owner_id=?", (flood_until, owner_id))
+    if ok:
+        conn.execute("UPDATE auto_message_accounts SET last_ok_ts=?, flood_until=0, state='ok' WHERE owner_id=?",
+                     (now(), owner_id))
+    conn.commit()
+
+
+def account_forget(owner_id: int) -> None:
+    conn.execute("DELETE FROM auto_message_accounts WHERE owner_id=?", (owner_id,))
+    conn.commit()
+
+
+def account_state(owner_id: int, has_session: bool) -> tuple[str, str]:
+    """(kod, o'zbekcha holat): connected | none | expired | flood."""
+    a = account_get(owner_id)
+    t = now()
+    if not has_session:
+        if a and a["state"] == "expired":
+            return "expired", "Sessiya eskirgan"
+        return "none", "Ulanmagan"
+    if a and a["state"] == "expired":
+        return "expired", "Sessiya eskirgan"
+    if a and a["flood_until"] > t:
+        return "flood", f"FloodWait {a['flood_until'] - t} soniya"
+    return "connected", "Ulangan"
+
+
+def last_send_ts(owner_id: int) -> int:
+    r = conn.execute("SELECT MAX(l.ts) FROM auto_message_logs l JOIN auto_message_jobs j ON j.id=l.job_id "
+                     "WHERE l.status='ok' AND j.owner_id=?", (owner_id,)).fetchone()
+    return int(r[0] or 0)
+
+
+def kind_counts(owner_id: int) -> tuple[int, int]:
+    """(guruhlar, kanallar): akkauntning faol vazifalaridagi tanlangan chatlar (takrorlarsiz)."""
+    rows = conn.execute(
+        "SELECT c.chat_id, MAX(c.kind) AS k FROM auto_message_chats c JOIN auto_message_jobs j ON j.id=c.job_id "
+        "WHERE j.owner_id=? AND j.status!='deleted' AND c.enabled=1 GROUP BY c.chat_id", (owner_id,)).fetchall()
+    ch = sum(1 for r in rows if r["k"] == "kanal")
+    return len(rows) - ch, ch
 
 
 def release_lease(owner: str, name: str = "scheduler") -> None:
@@ -243,14 +326,14 @@ def chat_ids(job_id: int) -> set[int]:
     return {r["chat_id"] for r in job_chats(job_id)}
 
 
-def add_chat(job_id: int, chat_id: int, title: str, username: str = "") -> None:
+def add_chat(job_id: int, chat_id: int, title: str, username: str = "", kind: str = "") -> None:
     pos = conn.execute("SELECT COALESCE(MAX(pos),0)+1 FROM auto_message_chats WHERE job_id=?",
                        (job_id,)).fetchone()[0]
     conn.execute(
-        "INSERT OR IGNORE INTO auto_message_chats(job_id,chat_id,title,username,pos) VALUES(?,?,?,?,?)",
-        (job_id, chat_id, title, username, pos))
-    conn.execute("UPDATE auto_message_chats SET title=?, username=? WHERE job_id=? AND chat_id=?",
-                 (title, username, job_id, chat_id))
+        "INSERT OR IGNORE INTO auto_message_chats(job_id,chat_id,title,username,pos,kind) VALUES(?,?,?,?,?,?)",
+        (job_id, chat_id, title, username, pos, kind))
+    conn.execute("UPDATE auto_message_chats SET title=?, username=?, kind=CASE WHEN ?!='' THEN ? ELSE kind END "
+                 "WHERE job_id=? AND chat_id=?", (title, username, kind, kind, job_id, chat_id))
     conn.commit()
 
 

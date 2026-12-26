@@ -131,6 +131,55 @@ async def _quiet_disconnect(client) -> None:
         pass
 
 
+def _account_hook(kind: str, uid: int, me=None) -> None:
+    """AVTO XABAR akkaunt kartasi uchun ma'lumotni yangilaydi (xato bo'lsa ulanishga ta'sir qilmaydi)."""
+    try:
+        import auto_message_db as adb
+        adb.init()
+        if kind == "save" and me is not None:
+            adb.account_save(uid, getattr(me, "id", 0) or 0, getattr(me, "username", "") or "",
+                             utils.get_display_name(me) or "", getattr(me, "phone", "") or "")
+        elif kind == "expired":
+            adb.account_mark(uid, state="expired")
+        elif kind == "forget":
+            adb.account_forget(uid)
+    except Exception:
+        logging.exception("akkaunt kartasini yangilab bo'lmadi")
+
+
+async def logout(uid: int) -> None:
+    """Akkauntni to'liq uzadi: Telegram seansini tugatadi, shifrlangan sessiya, chat ro'yxati va karta yozuvini o'chiradi."""
+    c = _clients.pop(uid, None)
+    if c is None:
+        c = await get_client(uid)
+    if c is not None:
+        try:
+            await c.log_out()
+        except Exception:
+            logging.exception("log_out xatosi")
+            await _quiet_disconnect(c)
+    drop_session(uid)
+    _account_hook("forget", uid)
+
+
+def consent_view():
+    return (
+        "<b>Akkauntni ulash haqida</b>\n\n"
+        "• Bot akkauntingizga ulanadi va faqat o'zi yaratgan postlarni siz tanlagan "
+        "chatlarga yuboradi. Xabarlaringizni o'qimaydi.\n"
+        "• Texnik jihatdan sessiya akkauntga to'liq kirish beradi, shuning uchun u "
+        "serverda shifrlangan holda saqlanadi.\n"
+        "• Istalgan payt uzishingiz mumkin: bu yerdan yoki Telegram > Sozlamalar > "
+        "Qurilmalar orqali \"PUBG Host Bot\" seansini tugatib.\n"
+        "• Akkauntga Telegram cheklov qo'yishi mumkin (spam deb hisoblansa). "
+        "Faqat o'z turnir chatlaringizga yuboring.\n"
+        "• Bot yuborib bo'lingan xabarni o'zi o'chira olmaydi: xato ketsa, uni chatdan o'zingiz o'chirasiz.\n"
+        "• Imkon bo'lsa asosiy akkauntingiz o'rniga <b>alohida ishchi akkaunt</b> ulang.\n\n"
+        "Davom etasizmi?",
+        _kb([[_btn("Roziman, davom etish", "ub:consent")]]),
+    )
+
+
 def drop_session(uid: int) -> None:
     db.clear_session(uid)
     _clients.pop(uid, None)
@@ -161,6 +210,7 @@ async def get_client(uid: int):
         if not authorized:
             await _quiet_disconnect(c)
             drop_session(uid)
+            _account_hook("expired", uid)
             return None
         try:
             await c.get_dialogs(limit=200)  # chatlarni tanib olish uchun
@@ -334,6 +384,12 @@ def menu_view(uid: int):
         [_btn(f"Avto yuborish: {'yoqilgan' if auto else 'oʻchirilgan'}", "ub:auto")],
         [_btn("Akkauntni uzish", "ub:logout")],
     ]
+    try:
+        import auto_message_db as _adb
+        if _adb.is_allowed(uid):
+            rows.insert(0, [_btn("AVTO XABAR", "am:menu")])
+    except Exception:
+        pass
     return text, _kb(rows, back="st:menu")
 
 
@@ -430,21 +486,7 @@ async def ub_callback(cb: CallbackQuery, state: FSMContext):
         view = menu_view(uid)
 
     elif act == "connect":
-        view = (
-            "<b>Akkauntni ulash haqida</b>\n\n"
-            "• Bot akkauntingizga ulanadi va faqat o'zi yaratgan postlarni siz tanlagan "
-            "chatlarga yuboradi. Xabarlaringizni o'qimaydi.\n"
-            "• Texnik jihatdan sessiya akkauntga to'liq kirish beradi, shuning uchun u "
-            "serverda shifrlangan holda saqlanadi.\n"
-            "• Istalgan payt uzishingiz mumkin: bu yerdan yoki Telegram > Sozlamalar > "
-            "Qurilmalar orqali \"PUBG Host Bot\" seansini tugatib.\n"
-            "• Akkauntga Telegram cheklov qo'yishi mumkin (spam deb hisoblansa). "
-            "Faqat o'z turnir chatlaringizga yuboring.\n"
-            "• Bot yuborib bo'lingan xabarni o'zi o'chira olmaydi: xato ketsa, uni chatdan o'zingiz o'chirasiz.\n"
-            "• Imkon bo'lsa asosiy akkauntingiz o'rniga <b>alohida ishchi akkaunt</b> ulang.\n\n"
-            "Davom etasizmi?",
-            _kb([[_btn("Roziman, davom etish", "ub:consent")]]),
-        )
+        view = consent_view()
 
     elif act == "consent":
         await state.set_state(Login.phone)
@@ -509,16 +551,13 @@ async def ub_callback(cb: CallbackQuery, state: FSMContext):
         )
 
     elif act == "logoutok":
-        c = _clients.pop(uid, None)
-        if c is None:
-            c = await get_client(uid)
-        if c is not None:
-            try:
-                await c.log_out()
-            except Exception:
-                logging.exception("log_out xatosi")
-                await _quiet_disconnect(c)
-        drop_session(uid)
+        await logout(uid)
+        try:
+            import auto_message_db as adb
+            for j in adb.list_jobs(uid, statuses=(adb.RUNNING,)):
+                adb.update_job(j["id"], status=adb.PAUSED, pause_reason="Akkaunt uzildi")
+        except Exception:
+            logging.exception("avto xabar vazifalarini pauzaga qo'yib bo'lmadi")
         toast = "Akkaunt uzildi"
         view = menu_view(uid)
 
@@ -682,6 +721,7 @@ async def _finish_login(message: Message, state: FSMContext, uid: int) -> None:
     if old is not None:
         await _quiet_disconnect(old)
     _clients[uid] = client
+    _account_hook("save", uid, me)
     await state.clear()
     name = escape(utils.get_display_name(me)) if me else ""
     await message.answer(f"Akkaunt ulandi: <b>{name}</b>.\nEndi chatlarni tanlang.")

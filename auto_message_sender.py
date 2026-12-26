@@ -395,12 +395,14 @@ async def _cycle(bot, job_id: int) -> None:
         except AUTH_ERRORS:
             adb.drop_log(log_id)
             userbot.drop_session(owner)
+            adb.account_mark(owner, state="expired")
             await _auto_pause(bot, adb.get_job(job_id), "akkaunt sessiyasi bekor qilingan, qayta ulang")
             return
 
         if kind == "flood":
             adb.drop_log(log_id)                       # bu urinish hisobga olinmaydi
             secs = extra + 1
+            adb.account_mark(owner, flood_until=adb.now() + secs)
             if secs <= 120:
                 if not await _wait(job_id, secs):
                     return
@@ -412,6 +414,7 @@ async def _cycle(bot, job_id: int) -> None:
             continue
 
         if kind == "ok":
+            adb.account_mark(owner, ok=True)
             adb.finish_send(log_id, True, msg_id=extra)
             adb.chat_result(job_id, chat["chat_id"], True)
         else:
@@ -487,6 +490,7 @@ async def send_test(bot, job_id: int, chat_id: int) -> tuple[bool, str]:
             err, extra, kind = await _send_one(c, chat, job, path)
         except AUTH_ERRORS:
             userbot.drop_session(job["owner_id"])
+            adb.account_mark(job["owner_id"], state="expired")
             return False, "akkaunt sessiyasi bekor qilingan"
     if kind == "ok":
         adb.log_test(job_id, chat_id, chat["title"], True, msg_id=extra)

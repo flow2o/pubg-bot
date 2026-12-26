@@ -36,3 +36,38 @@ python -m pytest -q                       # telethon o'rnatilgan bo'lsa test_aut
 python -m pytest -q tests/test_audit_fixes.py
 ```
 Jonli smoke-test: `/ping` (AI holati), `/start`, menyuda tugmalar, `/back`, admin panel → «AI o'qish» va «Screenshot rez», AVTO XABAR → «Sinov» (bitta guruhda).
+
+---
+# community-5: Giveaway va AVTO XABAR
+
+## Topilgan xatolar / kamchiliklar
+| Fayl | Daraja | Sabab | Yechim |
+|---|---|---|---|
+| `giveaway.py` `render_post` | Medium | Postda tashkilotchi, g'oliblar soni va javobgarlik izohi bor edi (uzun, media izohi 1024 belgidan oshishi mumkin) | Post: nom, sovrin, tugash vaqti, obuna sharti, «Qatnashmoqda: N». Qolgan ma'lumot boshqaruv va arxivda |
+| `giveaway_ui.py` `refresh_post` | Medium | Post tahrirlanganda «Ishtirokchilar» qatori yo'qolardi, qo'shilganda son yangilanmasdi | Son doim hisoblanadi; qo'shilgandan keyin kamida 60 s oralig'ida bitta yangilash (`schedule_refresh`) |
+| `giveaway_ui.py` | Tekshirildi | Forward muammosi: tugma allaqachon URL-tugma (`t.me/<bot>?start=...`), callback emas, shuning uchun forwardda ishlaydi | Yangi havola `ga_<id>`; eski postlardagi `gw_<id>` ham ishlaydi (`giveaway.parse_payload`). Test: tugmada `url` bor, `callback_data` yo'q |
+| `giveaway_ui.py` | Medium | Host uchun arxiv, qayta tanlash, topshirish yo'q edi (qayta tanlash faqat adminda) | Menyu: Yangi / Faollar / Arxiv (+ Qatnashganlarim). Yakunlangan konkursda: 🔁 Qayta tanlash (faqat hech g'olib bo'lmagan va obunani saqlagan qatnashuvchidan, tasdiq bilan), 📦 Topshirildi (belgilanadi, `giveaway_events`da `delivered`), 🚩 Shikoyatlar |
+| `auto_message_ui.py` | Medium | Asosiy ekranda 8 tugma, holat yo'q; guruh/kanal aralash | 4 qator holat (akkaunt, vazifalar, guruh va kanal soni, oxirgi yuborish) va 6 ta tugma: Yangi xabar, Vazifalar, Akkaunt, Guruhlar, (Favqulodda pauza), Boshqa |
+| `auto_message_*`, `userbot.py` | High | Akkaunt holati ko'rinmasdi; almashtirish yo'q edi; uzishda avto-xabar vazifalari ishlashda qolardi | Akkaunt kartasi (ism, @username, ID, maskalangan raqam, holat: Ulangan / Ulanmagan / Sessiya eskirgan / FloodWait N soniya, oxirgi yuborish). Ulash, Almashtirish, Uzish (tasdiq bilan; Telegram seansi tugatiladi, shifrlangan sessiya o'chadi, vazifalar pauzaga o'tadi) |
+| `auto_message.py` | High | Akkauntsiz vazifani boshlash mumkin edi | `job_problems` ga «akkaunt ulanmagan»; boshlashda to'g'ridan-to'g'ri «Akkaunt ulash» tugmasi |
+| `auto_message_ui.py` | Medium | Yangi vazifa avval nom so'rardi | 3 qadam: xabar → guruhlar → interval (tezkor tugmalar) → Boshlash; nom keyin o'zgartiriladi |
+
+## Eski ma'lumot bilan moslik
+- Yangi jadval `auto_message_accounts` va ustun `auto_message_chats.kind` `init()` ichida `CREATE IF NOT EXISTS` / `ALTER ... ADD COLUMN` bilan qo'shiladi; eski bazalar buzilmaydi. `kind` bo'sh bo'lsa «guruh» hisoblanadi.
+- Eski callbacklar (`nx:gwm:my`, `nx:gwm:act`, `am:newdef`, `am:menu` va boshqalar) saqlangan.
+- Akkaunt kartasi mavjud ulangan akkauntlar uchun «🔄 Tekshirish» bosilganda to'ldiriladi (ism, ID, raqam avval saqlanmagan).
+
+## Hali qilinmagan / cheklovlar
+- Telethon, Telegram va Gemini bilan jonli sinov o'tkazilmagan; akkaunt almashtirish va uzish oqimi faqat mantiq darajasida (soxta klient bilan) tekshirilgan.
+- «Guruh/kanal alohida» hisobi yangi qo'shilgan chatlar uchun to'liq; eski vazifalardagi chatlar «guruh» deb sanaladi, qayta qo'shilsa turi yangilanadi.
+- Qayta tanlashda yangi g'olibga xabar `notifier` navbati orqali ketadi; u botni oldin ishga tushirmagan bo'lsa yetib bormasligi mumkin.
+- `tests/test_auto_message.py` sandbox'da ishlamadi (telethon yo'q); o'zingizda ishga tushiring.
+- Giveaway'da g'olib javob muddati (avto-qayta tanlash) yozilmadi.
+
+## Tekshiruv
+```
+python -m compileall -q .
+python -m pytest -q                         # 90+ test (telethon bo'lsa test_auto_message ham)
+python -m pytest -q tests/test_giveaway_am_v2.py
+```
+Smoke-test: konkurs yarating → kanaldagi postni boshqa chatga forward qiling → «Qatnashish» ochilishini tekshiring; yakunlang → Arxiv → Topshirildi / Qayta tanlash; AVTO XABAR → Akkaunt → Tekshirish / Almashtirish / Uzish.

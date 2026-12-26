@@ -38,7 +38,8 @@ def snapshot():
         path.unlink()
     dst = sqlite3.connect(path)
     try:
-        db.conn.backup(dst)
+        with db.conn.lock:   # boshqa oqimlar bilan parallel yozishni oldini oladi
+            db.conn.backup(dst)
         ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
     finally:
         dst.close()
@@ -254,16 +255,42 @@ def restore_from(path) -> tuple[bool, str]:
         tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "users" not in tables or "posts" not in tables:
             return False, "bu PUBG bot zaxirasi emas"
+        # Jonli bazani ustiga yozishdan oldin manba izchilligini tekshiramiz (buzilgan fayl bazani o'chirmasin)
+        check = src.execute("PRAGMA integrity_check").fetchone()[0]
+        if check != "ok":
+            return False, f"zaxira fayli buzilgan ({check}); baza o'zgartirilmadi"
         n_users = src.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         n_posts = src.execute("SELECT COUNT(*) FROM posts").fetchone()[0]
-        src.backup(db.conn)
+        # Joriy bazaning vaqtinchalik nusxasi: yangi zaxira sxemaga mos kelmasa, eski holatga qaytariladi
+        pre = db.DATA_DIR / "pre-restore-tmp.db"
+        pre.unlink(missing_ok=True)
+        keep = sqlite3.connect(pre)
+        try:
+            with db.conn.lock:
+                db.conn.backup(keep)
+        finally:
+            keep.close()
+        with db.conn.lock:
+            src.backup(db.conn)
     except sqlite3.DatabaseError as e:
         return False, f"fayl buzilgan ({e})"
     finally:
         src.close()
-    db.init()  # eski zaxira bo'lsa, yangi ustun va jadvallar qo'shiladi
-    import auto_message_db
-    auto_message_db.init()  # AVTO XABAR jadvallari eski zaxirada yo'q bo'lishi mumkin
+    try:
+        db.init()  # eski zaxira bo'lsa, yangi ustun va jadvallar qo'shiladi
+        import auto_message_db
+        auto_message_db.init()  # AVTO XABAR jadvallari eski zaxirada yo'q bo'lishi mumkin
+    except Exception as e:
+        logging.exception("tiklangan baza sxemasi mos kelmadi")
+        back = sqlite3.connect(pre)
+        try:
+            with db.conn.lock:
+                back.backup(db.conn)   # eski holatni qaytaramiz: bot yarim buzilgan bazada qolmasin
+        finally:
+            back.close()
+            pre.unlink(missing_ok=True)
+        return False, f"zaxira sxemasi mos kelmadi ({e}); eski baza tiklandi"
+    pre.unlink(missing_ok=True)
     for aid in ADMIN_IDS:
         db.set_role(aid, "admin")
     return True, f"{n_users} foydalanuvchi, {n_posts} post"

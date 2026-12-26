@@ -312,11 +312,11 @@ async def test_giveaway_loop_picks_due():
     assert [g["id"] for g in gw.due(now=future) if g["id"] == gid]
 
 
-async def test_resolve_chat_rejects_foreign_channel():
+async def test_resolve_chat_rejects_foreign_channel(monkeypatch):
     """Tashkilotchi o'zi administrator bo'lmagan kanalga e'lon bera olmaydi; bot admin bo'lmasa ham rad."""
     import sub
     uid = mk()
-    sub._resolve_ref = lambda message: ("@kanal", None)
+    monkeypatch.setattr(sub, "_resolve_ref", lambda message: ("@kanal", None))   # test tugagach qaytariladi
 
     class B2(Bot):
         def __init__(self, bot_status, user_status):

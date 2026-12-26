@@ -366,6 +366,9 @@ async def got_image(message: Message, bot: Bot):
         ph = message.photo[-1]
         fid, uq, width, compressed = ph.file_id, ph.file_unique_id, ph.width, True
     else:
+        if (getattr(message.document, "file_size", 0) or 0) > 20 * 1024 * 1024:   # Bot API chegarasi; xotirani himoyalaydi
+            await message.answer("Fayl juda katta (20 MB dan oshmasin).")
+            return
         fid, uq, width, compressed = message.document.file_id, message.document.file_unique_id, None, False
     async with _locks[(uid, tid)]:
         p = _pend(uid, tid)

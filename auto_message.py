@@ -210,6 +210,9 @@ def job_problems(job) -> list[str]:
     chats = adb.job_chats(job["id"], only_enabled=True)
     if not chats:
         p.append("guruh tanlanmagan")
+    import db
+    if not db.get_session(job["owner_id"]):
+        p.append("akkaunt ulanmagan")
     if job["end_ts"] and job["end_ts"] <= adb.now():
         p.append("tugash vaqti o'tib ketgan")
     return p

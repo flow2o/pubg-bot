@@ -56,6 +56,9 @@ import uptime
 import settings
 import slots
 import sub
+import guard
+import guard_db
+import guard_ui     # guruh boshqaruvi va himoya (moduller 2,4,5,7,8,9) — /guruh paneli
 import userbot
 from storage import SqliteStorage
 from common import (
@@ -124,6 +127,11 @@ class PauseMiddleware(BaseMiddleware):
     async def __call__(self, handler, event, data):
         user = getattr(event, "from_user", None)
         if user and db.get_text("paused", "0") == "1" and not is_admin(user.id):
+            # Guruh/kanalda javob bermaymiz: pauza paytida har bir xabarga "ta'mirda" yozish guruhni spamga aylantiradi
+            msg = event if hasattr(event, "chat") else getattr(event, "message", None)
+            chat = getattr(msg, "chat", None)
+            if chat is not None and getattr(chat, "type", "private") != "private":
+                return None
             text = ("🛠 Bot vaqtincha ta'mirda. Muammo bo'lsa @sayfullayev2o ga yozing.")
             try:
                 if hasattr(event, "data"):
@@ -584,7 +592,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: community-4 (audit: SQLite lock, lease, AI gate, toza menyu, stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: community-5 (giveaway qisqa post+deep-link, avto xabar akkaunt kartasi, SQLite lock, AI gate, stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
@@ -635,6 +643,7 @@ async def main():
     for aid in ADMIN_IDS:
         db.set_role(aid, "admin")
     botcfg.init()      # Bot Editor sozlamalari (matn, tugma nomlari, menyu joylashuvi)
+    guard_db.init()    # guruh boshqaruvi jadvallari (gg_*), mavjud jadvallarga tegmaydi
 
     bot = Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     await botinfo.load(bot)   # havolalar uchun bot username
@@ -662,7 +671,10 @@ async def main():
     dp.callback_query.outer_middleware(reg_ui.RegistrationMiddleware())
     dp.message.outer_middleware(sub.SubscriptionMiddleware())
     dp.callback_query.outer_middleware(sub.SubscriptionMiddleware())
+    dp.message.outer_middleware(guard_ui.GroupGuardMiddleware())   # guruhda: majburiy obuna + anti-spam
     # Tartib muhim: avval obuna tekshiruvi, menyu va post oqimi, keyin sozlamalar va admin panel
+    dp.include_router(guard_ui.group_router)    # guruh buyruqlari, my_chat_member, join request: birinchi
+    dp.include_router(guard_ui.private_router)  # /guruh sozlama paneli (faqat adminlar)
     dp.include_router(sub.router)
     dp.include_router(reg_ui.router)       # telefon raqami (Contact)
     dp.include_router(auto_message_ui.router)       # AVTO XABAR (faqat ruxsatli adminlar)
@@ -694,6 +706,7 @@ async def main():
         asyncio.create_task(giveaway_ui.loop(bot)),         # konkurslarni avtomatik yakunlash
         asyncio.create_task(referral_ui.recheck_loop(bot)), # referal obunasini davriy qayta tekshirish
         asyncio.create_task(cmds.menu_loop(bot)),           # «/» menyusi: ommaviy / host / admin
+        asyncio.create_task(guard.loop(bot)),               # guruh: o'chirish navbati, captcha/so'rov muddatlari
     ]
     try:
         import secure

@@ -134,10 +134,52 @@ async def send_preview(bot: Bot, chat_id: int, job) -> None:
                                link_preview_options=LinkPreviewOptions(is_disabled=True))
 
 
-def _no_account():
-    return ("<b>Akkaunt ulanmagan</b>\n\nAVTO XABAR sizning Telegram akkauntingiz orqali yuboradi. "
-            "Avval akkauntni ulang.",
-            KB([[B("🔑 Akkauntni ulash", "ub:menu")]], back="am:menu"))
+def _no_account(expired: bool = False):
+    head = "<b>Sessiya eskirgan</b>" if expired else "<b>Akkaunt ulanmagan</b>"
+    return (head + "\n\nAVTO XABAR sizning Telegram akkauntingiz orqali yuboradi. Avval akkauntni ulang.",
+            KB([[B("🔑 Akkaunt ulash", "ub:connect", "success")]], back="am:menu"))
+
+
+def _ts_hm(ts: int) -> str:
+    return datetime.fromtimestamp(ts, TZ).strftime("%d.%m %H:%M") if ts else "hali yuborilmagan"
+
+
+def account_line(uid: int) -> str:
+    code, label = adb.account_state(uid, bool(db.get_session(uid)))
+    a = adb.account_get(uid)
+    who = ""
+    if a and (a["username"] or a["tg_id"]):
+        who = (f"@{a['username']}" if a["username"] else str(a["tg_id"])) + (f" · {a['phone_mask']}" if a["phone_mask"] else "") + " · "
+    icon = {"connected": "🟢", "flood": "🟠", "expired": "🔴", "none": "⚪"}[code]
+    return f"{icon} {who}{label}"
+
+
+def v_account(uid: int):
+    """Akkaunt kartasi: kim ulangan, holat, guruhlar, oxirgi yuborish."""
+    has = bool(db.get_session(uid))
+    code, label = adb.account_state(uid, has)
+    a = adb.account_get(uid)
+    g, ch = adb.kind_counts(uid)
+    lines = ["<b>👤 Akkaunt</b>", ""]
+    if a and (a["username"] or a["tg_id"]):
+        lines.append(f"Akkaunt: <b>{escape(a['name'] or '—')}</b> " + (f"@{a['username']}" if a["username"] else f"ID {a['tg_id']}"))
+        lines.append(f"ID: <code>{a['tg_id']}</code>" + (f" · raqam: {a['phone_mask']}" if a["phone_mask"] else ""))
+    elif has:
+        lines.append("Akkaunt ulangan (ma'lumoti hali olinmagan: «🔄 Tekshirish» ni bosing).")
+    lines += [f"Holat: <b>{label}</b>",
+              f"Tanlangan: <b>{g}</b> guruh · <b>{ch}</b> kanal",
+              f"Oxirgi yuborish: <b>{_ts_hm(adb.last_send_ts(uid))}</b>"]
+    if code == "flood":
+        lines.append("\nTelegram vaqtincha cheklagan. Bot kutib, o'zi davom etadi.")
+    if code == "expired":
+        lines.append("\nSessiya Telegram tomonidan bekor qilingan. Akkauntni qayta ulang.")
+    rows = []
+    if has and code != "expired":
+        rows.append([B("🔄 Tekshirish", "am:acck"), B("🔁 Almashtirish", "am:accsw")])
+        rows.append([B("⏏️ Uzish", "am:accoff", "danger")])
+    else:
+        rows.append([B("🔑 Akkaunt ulash", "ub:connect", "success")])
+    return "\n".join(lines), KB(rows, back="am:menu")
 
 
 # ---------------------------------------------------------------- ko'rinishlar
@@ -147,22 +189,33 @@ def v_menu(uid: int):
     active = sum(1 for j in jobs if j["status"] == RUNNING)
     paused = sum(1 for j in jobs if j["status"] == PAUSED)
     t0 = _midnight()
+    g, ch = adb.kind_counts(uid)
+    last = adb.last_send_ts(uid)
     text = (
         "<b>📢 AVTO XABAR</b>\n\n"
-        "Bitta e'lonni tanlangan guruhlarga jadval bo'yicha ketma-ket yuboradi.\n\n"
-        f"Faol vazifalar: <b>{active}</b>" + (f" · pauzada: <b>{paused}</b>" if paused else "") + "\n"
-        f"Bugun yuborilgan: <b>{adb.sent_since(t0, _scope(uid))}</b> · xato: <b>{adb.errors_since(t0)}</b>"
+        f"👤 {account_line(uid)}\n"
+        f"📌 Vazifalar: <b>{active}</b> faol" + (f" · <b>{paused}</b> pauzada" if paused else "") + "\n"
+        f"👥 Tanlangan: <b>{g}</b> guruh · <b>{ch}</b> kanal\n"
+        f"🕘 Oxirgi: <b>{_ts_hm(last)}</b> · bugun {adb.sent_since(t0, _scope(uid))} ta, xato {adb.errors_since(t0)}"
     )
     rows = [
-        [B("➕ Yangi xabar", "am:new", "success"), B("📋 Boshqaruv", "am:jobs:0", "primary")],
-        [B("👥 Guruhlar", "am:grps:0"), B("⏱ Jadval", "am:sched")],
-        [B("📊 Statistika", "am:stats"), B("📑 Shablonlar", "am:tpls")],
-        [B("🕘 Admin tarixi", "am:aud"), B("⚙️ Sozlamalar", "am:set")],
+        [B("➕ Yangi xabar", "am:new", "success"), B("📋 Vazifalar", "am:jobs:0", "primary")],
+        [B("👤 Akkaunt", "am:acc"), B("👥 Guruhlar", "am:grps:0")],
     ]
     if active:
         rows.append([B("🚨 FAVQULODDA PAUZA", "am:panic", "danger")])
+    rows.append([B("⚙️ Boshqa", "am:more")])        # jadval, statistika, shablonlar, tarix, sozlamalar
     rows.append([B("⬅️ Admin panel", "nx:ap"), B("🏠 Asosiy menyu", "nx:home")])
     return text, KB(rows)
+
+
+def v_more():
+    rows = [
+        [B("⏱ Jadval", "am:sched"), B("📊 Statistika", "am:stats")],
+        [B("📑 Shablonlar", "am:tpls"), B("🕘 Admin tarixi", "am:aud")],
+        [B("⚙️ Sozlamalar", "am:set")],
+    ]
+    return "<b>⚙️ Boshqa</b>", KB(rows, back="am:menu")
 
 
 def v_jobs(uid: int, page: int):
@@ -185,7 +238,21 @@ def v_jobs(uid: int, page: int):
 def v_hub(job):
     st, jid = job["status"], job["id"]
     rows = []
-    if st in (DRAFT, STOPPED, DONE):
+    guide = ""
+    if st == DRAFT:                       # 3 qadamli yo'l: xabar -> guruhlar -> interval -> boshlash
+        has_msg = bool(job["text"].strip() or job["media_type"])
+        has_chats = bool(adb.job_chats(jid, only_enabled=True))
+        if not has_msg:
+            guide = "\n\n<b>1/3 · Xabarni yozing.</b>"
+            rows.append([B("📝 Xabar yozish", f"am:msg:{jid}", "success")])
+        elif not has_chats:
+            guide = "\n\n<b>2/3 · Guruhlarni tanlang.</b>"
+            rows.append([B("👥 Guruhlarni tanlash", f"am:grp:{jid}:0", "success")])
+        else:
+            guide = f"\n\n<b>3/3 · Intervalni tanlang</b> (hozir: har {am.fmt_interval(job['interval_min'])}), so'ng boshlang."
+            rows.append([B(lbl, f"am:wiv:{jid}:{m}") for lbl, m in (("30 daq", 30), ("1 soat", 60), ("2 soat", 120), ("4 soat", 240))])
+            rows.append([B("🚀 Boshlash", f"am:go:{jid}", "success")])
+    if st in (STOPPED, DONE):
         rows.append([B("🚀 Ishga tushirish", f"am:go:{jid}", "success")])
     elif st == RUNNING:
         rows.append([B("⏸ Pauza", f"am:pause:{jid}", "primary"), B("⏹ To'xtatish", f"am:stop:{jid}", "danger")])
@@ -200,7 +267,7 @@ def v_hub(job):
         [B("💾 Shablon", f"am:tsave:{jid}"), B("✏️ Nomi", f"am:ren:{jid}")],
         [B("🗑 O'chirish", f"am:del:{jid}", "danger")],
     ]
-    return am.job_card(job), KB(rows, back="am:jobs:0")
+    return am.job_card(job) + guide, KB(rows, back="am:jobs:0")
 
 
 def v_sched(job):
@@ -537,11 +604,58 @@ async def on_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await show(cb, *v_settings(uid))
 
     # ---- yangi vazifa
+    elif act == "more":
+        await show(cb, *v_more())
+    elif act == "acc":
+        await show(cb, *v_account(uid))
+    elif act == "acck":          # akkaunt ma'lumotini Telegramdan yangilash
+        c = await sender.userbot.get_client(uid)
+        if c is None:
+            toast, alert = "Akkauntga ulanib bo'lmadi: qayta ulang.", True
+        else:
+            try:
+                me = await c.get_me()
+                sender.userbot._account_hook("save", uid, me)
+                toast = "Akkaunt faol"
+            except Exception:
+                logging.exception("akkauntni tekshirib bo'lmadi")
+                toast, alert = "Tekshirib bo'lmadi, birozdan keyin urinib ko'ring.", True
+        await show(cb, *v_account(uid))
+    elif act == "accsw":
+        await show(cb, "<b>Akkauntni almashtirish</b>\n\nHozirgi akkaunt uziladi (Telegramdagi seans tugatiladi), ishlayotgan "
+                       "vazifalar pauzaga qo'yiladi. So'ng yangi akkauntni ulaysiz.",
+                   KB([[B("✅ Ha, almashtirish", "am:accswy", "danger")]], back="am:acc"))
+    elif act == "accswy":
+        await sender.userbot.logout(uid)
+        am.emergency_pause(uid, uid)
+        text, kb = sender.userbot.consent_view()
+        await show(cb, "Eski akkaunt uzildi.\n\n" + text, kb)
+    elif act == "accoff":
+        await show(cb, "<b>Akkaunt uzilsinmi?</b>\n\nTelegramdagi seans tugatiladi, shifrlangan sessiya va akkaunt ma'lumoti "
+                       "o'chiriladi, ishlayotgan vazifalar pauzaga qo'yiladi. Vazifalar va xabarlar saqlanib qoladi.",
+                   KB([[B("⏏️ Ha, uzish", "am:accoffy", "danger")]], back="am:acc"))
+    elif act == "accoffy":
+        await sender.userbot.logout(uid)
+        n = am.emergency_pause(uid, uid)
+        adb.audit(uid, "account", 0, "akkaunt uzildi")
+        toast = "Akkaunt uzildi" + (f", {n} ta vazifa pauzada" if n else "")
+        await show(cb, *v_account(uid))
+    elif act == "wiv":           # tez interval tanlash (3-qadam)
+        job = _job(uid, a[0])
+        if not job:
+            toast, alert = "Vazifa topilmadi", True
+            await show(cb, *v_menu(uid))
+        else:
+            if len(a) > 1 and a[1].isdigit() and int(a[1]) >= adb.get_int("min_interval_min"):
+                adb.update_job(job["id"], interval_min=int(a[1]), repeat=1)
+            await hub(job)
     elif act == "new":
-        await state.set_state(S.name)
-        await show(cb, "<b>➕ Yangi xabar</b>\n\nVazifa nomini yozing. Masalan: <code>TDM NIGHT</code> yoki "
-                       "<code>SCRIM 20:00</code>.",
-                   KB([[B("Standart nom bilan", "am:newdef")]], back="am:menu"))
+        jid = adb.create_job(uid, "")
+        adb.audit(uid, "create", jid)
+        await state.set_state(S.content)
+        await state.update_data(job=jid)
+        await show(cb, "<b>1/3 · Xabarni yuboring</b>\n\n" + CONTENT_PROMPT,
+                   KB([[B("Shablondan", f"am:tpl:{jid}")]], back=f"am:job:{jid}"))
     elif act == "newdef":
         jid = adb.create_job(uid, "")
         adb.audit(uid, "create", jid)
@@ -698,6 +812,8 @@ async def job_action(cb: CallbackQuery, state: FSMContext, bot: Bot, uid: int, a
         else:
             await send_preview(bot, uid, job)
             toast = "Preview yuborildi"
+    elif act == "go" and not db.get_session(job["owner_id"]):
+        await show(cb, *_no_account(expired=adb.account_state(job["owner_id"], False)[0] == "expired"))
     elif act == "go":
         probs = am.job_problems(job)
         if probs:
@@ -817,7 +933,7 @@ async def groups_action(cb, state, uid, act, a, job):
         elif len(adb.chat_ids(jid)) >= mx:
             toast, alert = f"Eng ko'pi {mx} ta guruh.", True
         else:
-            adb.add_chat(jid, cid, g["title"], g["username"])
+            adb.add_chat(jid, cid, g["title"], g["username"], g.get("kind", ""))
             adb.audit(uid, "groups", jid, f"+ {g['title'][:30]}")
         await show(cb, *v_groups(uid, adb.get_job(jid), page, items))
     elif act == "gall":
@@ -825,7 +941,7 @@ async def groups_action(cb, state, uid, act, a, job):
         added = 0
         for g in items:
             if g["can"] and g["id"] not in have and len(have) < mx:
-                adb.add_chat(jid, g["id"], g["title"], g["username"])
+                adb.add_chat(jid, g["id"], g["title"], g["username"], g.get("kind", ""))
                 have.add(g["id"])
                 added += 1
         adb.audit(uid, "groups", jid, f"+{added} (hammasi)")
@@ -1059,7 +1175,7 @@ async def got_addchat(message: Message, state: FSMContext):
     elif len(adb.chat_ids(job["id"])) >= adb.get_int("max_groups"):
         await message.answer("Guruhlar chegarasiga yetildi.")
     else:
-        adb.add_chat(job["id"], g["id"], g["title"], g["username"])
+        adb.add_chat(job["id"], g["id"], g["title"], g["username"], g.get("kind", ""))
         adb.audit(uid, "groups", job["id"], f"+ {g['title'][:30]}")
         await message.answer(f"✅ Qo'shildi: <b>{escape(g['title'])}</b>")
     await reply(message, v_groups(uid, adb.get_job(job["id"]), 0, items))

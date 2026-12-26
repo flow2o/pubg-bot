@@ -267,9 +267,14 @@ def save_winners(gid: int, winner_ids: list[int], actor: int | None) -> bool:
     return True
 
 
-def replace_winner(gid: int, old_uid: int, new_uid: int, admin_id: int, reason: str) -> tuple[bool, str]:
-    """Faqat admin: g'olibni almashtirish (sabab bilan). Eski g'olib yozuvi o'chirilmaydi, 'replaced' bo'ladi."""
-    if not perms.has_perm(admin_id, "giveaway"):
+def replace_winner(gid: int, old_uid: int, new_uid: int, admin_id: int, reason: str,
+                   by_owner: bool = False) -> tuple[bool, str]:
+    """G'olibni almashtirish (sabab bilan). Admin (giveaway huquqi) yoki by_owner=True bo'lsa konkurs egasi.
+    Eski g'olib yozuvi o'chirilmaydi, 'replaced' bo'ladi."""
+    if by_owner:
+        if not can_manage(admin_id, get(gid)):
+            return False, "Ruxsat yo'q."
+    elif not perms.has_perm(admin_id, "giveaway"):
         return False, "Ruxsat yo'q."
     with migrations.tx(db.conn):
         w = db.conn.execute("SELECT * FROM giveaway_winners WHERE giveaway_id=? AND user_id=? AND status='active'",
@@ -426,7 +431,8 @@ def who(uid: int) -> str:
 
 
 def render_post(g, chans, joined: int | None = None, finished: bool = False) -> str:
-    """Post matni (HTML). Sovrin, shartlar va tashkilotchi javobgarligi doim ochiq ko'rsatiladi."""
+    """Kanal/guruh posti: faqat kerakli ma'lumot (nom, sovrin, tugash vaqti, shart va qatnashchilar soni).
+    G'oliblar soni, tashkilotchi va javobgarlik izohi postda yo'q: ular boshqaruv va arxivda."""
     if g["post_text"]:
         head = g["post_text"]
     else:
@@ -436,19 +442,72 @@ def render_post(g, chans, joined: int | None = None, finished: bool = False) -> 
     lines = [
         "",
         f"🏆 <b>Sovrin:</b> {escape(g['prize'])}",
-        f"👥 <b>G'oliblar soni:</b> {g['winners_count']}",
-        f"⏰ <b>Tugash vaqti:</b> {fmt_local(g['ends_at'])} (Toshkent vaqti)",
+        f"⏰ <b>Tugaydi:</b> {fmt_local(g['ends_at'])}",
     ]
     if chans:
         lines.append("📢 <b>Shart:</b> " + ", ".join(f"<a href=\"{escape(c['url'])}\">{escape(c['title'])}</a>" for c in chans)
-                     + " kanallariga obuna bo'lish")
-    lines.append(f"👤 <b>Tashkilotchi:</b> {escape(who(g['owner_id']))}")
+                     + " kanaliga obuna")
     if joined is not None:
-        lines.append(f"🎟 <b>Ishtirokchilar:</b> {joined}")
-    lines.append("⚠️ <i>Sovrin uchun faqat tashkilotchi javobgar. Bot sovrinni bermaydi.</i>")
+        lines.append(f"🎟 <b>Qatnashmoqda:</b> {joined}")
     if finished:
         lines.append("🏁 <b>Konkurs yakunlandi.</b>")
     return head + "\n" + "\n".join(lines)
+
+
+def parse_payload(payload: str) -> int | None:
+    """/start havolasidagi konkurs id si: `ga_<id>` (yangi) yoki `gw_<id>` (eski postlar)."""
+    p = (payload or "").strip()
+    for pre in ("ga_", "gw_"):
+        if p.startswith(pre) and p[len(pre):].isdigit():
+            return int(p[len(pre):])
+    return None
+
+
+def deep_link(bot_username: str, gid: int) -> str:
+    return f"https://t.me/{bot_username}?start=ga_{gid}"
+
+
+# ---------- host uchun: arxiv, qayta tanlash, topshirish, shikoyatlar ----------
+
+ARCHIVE_STATUSES = ("finished", "cancelled")
+ACTIVE_STATUSES = ("active", "suspended", "finishing", "pending")
+
+
+def list_owner_status(uid: int, statuses: tuple, before_id: int = 0, size: int = 6):
+    q = ",".join("?" * len(statuses))
+    sql = (f"SELECT * FROM giveaways WHERE owner_id=? AND status IN ({q})" + (" AND id<?" if before_id else "")
+           + " ORDER BY id DESC LIMIT ?")
+    args = [uid, *statuses] + ([before_id] if before_id else []) + [size + 1]
+    rows = db.conn.execute(sql, args).fetchall()
+    return rows[:size], len(rows) > size
+
+
+def delivered_ids(gid: int) -> set[int]:
+    return {int(r[0]) for r in db.conn.execute(
+        "SELECT detail FROM giveaway_events WHERE giveaway_id=? AND event='delivered'", (gid,)) if str(r[0]).isdigit()}
+
+
+def mark_delivered(gid: int, uid: int, actor: int) -> tuple[bool, str]:
+    g = get(gid)
+    if not can_manage(actor, g):
+        return False, "Ruxsat yo'q."
+    if not any(w["user_id"] == uid for w in winners_of(gid)):
+        return False, "Bu faol g'olib emas."
+    if uid in delivered_ids(gid):
+        return False, "Allaqachon topshirilgan deb belgilangan."
+    event(gid, "delivered", str(uid), actor)
+    db.conn.commit()
+    return True, "Topshirildi deb belgilandi."
+
+
+def complaints_of(gid: int):
+    return db.conn.execute("SELECT * FROM giveaway_complaints WHERE giveaway_id=? ORDER BY id DESC LIMIT 20", (gid,)).fetchall()
+
+
+def reroll_candidates(gid: int) -> list[int]:
+    """Qayta tanlash uchun nomzodlar: hech qachon g'olib bo'lmagan qatnashuvchilar (tasodifiy tartibda)."""
+    used = {r[0] for r in db.conn.execute("SELECT user_id FROM giveaway_winners WHERE giveaway_id=?", (gid,))}
+    return draw_order(gid, exclude=used)
 
 
 def result_text(g, winners) -> str:

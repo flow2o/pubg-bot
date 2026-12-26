@@ -89,9 +89,9 @@ def menu_view(uid: int):
     text = (botcfg.tt("giveaway_intro", i18n.lang_of(uid))
             + f"\n\n📊 Haftalik bepul limit: <b>{gw.limit_text(uid)}</b>")
     rows = [
-        [ibtn("➕ Konkurs yaratish", "success", callback_data="nx:gw:new")],
-        [ibtn("📋 Mening konkurslarim", "primary", callback_data="nx:gwm:my:0")],
-        [ibtn("🟢 Faol konkurslar", callback_data="nx:gwm:act:0"), ibtn("🎟 Qatnashganlarim", callback_data="nx:gwm:joined:0")],
+        [ibtn("➕ Yangi konkurs", callback_data="nx:gw:new")],
+        [ibtn("🟢 Faollar", callback_data="nx:gwm:mya:0"), ibtn("🗄 Arxiv", callback_data="nx:gwm:arc:0")],
+        [ibtn("🎟 Qatnashganlarim", callback_data="nx:gwm:joined:0")],
         home_row(),
     ]
     return text, kb_of(rows)
@@ -474,8 +474,8 @@ async def publish(bot: Bot, gid: int) -> str | None:
     """Postni botning o'zidan yuboradi. Xato bo'lsa matnini qaytaradi."""
     g = gw.get(gid)
     chans = gw.channels(gid)
-    text = gw.render_post(g, chans)
-    url = f"https://t.me/{botinfo.username}?start=gw_{gid}"
+    text = gw.render_post(g, chans, joined=gw.participants_count(gid))
+    url = gw.deep_link(botinfo.username, gid)     # URL-tugma: forward qilinganda ham ishlaydi (callback emas)
     kb = kb_of([[ibtn(g["button_text"], "success", url=url)]])
     target = g["publish_chat_id"] or g["owner_id"]
     try:
@@ -515,9 +515,9 @@ async def open_giveaway(message: Message, bot: Bot, gid: int, uid: int) -> None:
     if not g or g["status"] in ("pending", "failed"):
         await message.answer("Bunday konkurs topilmadi.")
         return
-    info = (f"<b>🎁 {escape(g['title'])}</b>\n🏆 Sovrin: {escape(g['prize'])}\n👥 G'oliblar: {g['winners_count']}\n"
-            f"⏰ Tugash: {gw.fmt_local(g['ends_at'])}\n🎟 Ishtirokchilar: {gw.participants_count(gid)}\n"
-            f"👤 Tashkilotchi: {escape(gw.who(g['owner_id']))}\nHolat: {gw.STATUS_UZ.get(g['status'], g['status'])}")
+    info = (f"<b>🎁 {escape(g['title'])}</b>\n🏆 Sovrin: {escape(g['prize'])}\n"
+            f"⏰ Tugaydi: {gw.fmt_local(g['ends_at'])}\n🎟 Qatnashmoqda: {gw.participants_count(gid)}\n"
+            f"Holat: {gw.STATUS_UZ.get(g['status'], g['status'])}")
     report = [ibtn("🚩 Shikoyat qilish", callback_data=f"nx:gwj:rep:{gid}")]
     if g["status"] == "finished":
         await message.answer(gw.result_text(g, gw.winners_of(gid)), reply_markup=kb_of([report]))
@@ -551,6 +551,8 @@ async def try_join(message: Message, bot: Bot, gid: int, uid: int, info: str = "
         await message.answer("⚠️ Hozir obunani tekshirib bo'lmadi. Birozdan keyin urinib ko'ring (tashkilotchiga xabar berildi).")
         return
     res = gw.join(gid, uid, db.get_username(uid))
+    if res == "joined":
+        schedule_refresh(bot, gid)
     texts = {"joined": "✅ Siz konkursga muvaffaqiyatli qo'shildingiz! Omad tilaymiz 🍀",
              "already": "Siz allaqachon qatnashyapsiz.", "closed": "Konkurs yopilgan.",
              "own": "Tashkilotchi o'z konkursida qatnasha olmaydi.", "banned": "Siz qatnasha olmaysiz."}
@@ -598,7 +600,8 @@ def manage_view(g):
     if g["stop_reason"]:
         text += f"\nSabab: {escape(g['stop_reason'])}"
     if ws:
-        text += "\n\n" + gw.result_text(g, ws)
+        done = gw.delivered_ids(gid)
+        text += "\n\n" + gw.result_text(g, ws) + f"\n\n📦 Topshirilgan: {sum(1 for w in ws if w['user_id'] in done)}/{len(ws)}"
     rows = []
     if g["status"] in ("active", "suspended"):
         rows += [[ibtn("✏️ Tahrirlash", "primary", callback_data=f"nx:gwm:ed:{gid}")],
@@ -606,13 +609,20 @@ def manage_view(g):
                   ibtn("❌ Bekor qilish", "danger", callback_data=f"nx:gwm:can:{gid}")]]
     rows.append([ibtn("👥 Ishtirokchilar", callback_data=f"nx:gwm:pl:{gid}:0"),
                  ibtn("🔗 Havola", callback_data=f"nx:gwm:lnk:{gid}")])
-    rows.append([ibtn("⬅️ Orqaga", callback_data="nx:gwm:my:0")])
+    if g["status"] == "finished":
+        n_c = len(gw.complaints_of(gid))
+        rows.append([ibtn("🔁 Qayta tanlash", callback_data=f"nx:gwm:rr:{gid}"),
+                     ibtn("📦 Topshirildi", callback_data=f"nx:gwm:dl:{gid}")])
+        if n_c:
+            rows.append([ibtn(f"🚩 Shikoyatlar ({n_c})", callback_data=f"nx:gwm:cp:{gid}")])
+    back = "nx:gwm:arc:0" if g["status"] in gw.ARCHIVE_STATUSES else "nx:gwm:mya:0"
+    rows.append([ibtn("⬅️ Orqaga", callback_data=back)])
     return text, kb_of(rows)
 
 
 def list_view(title: str, rows, more: bool, prefix: str, back: str | None = "nx:gw:menu"):
     kb = [[ibtn(f"{gw.STATUS_UZ.get(g['status'], '')[:2]} {g['title'][:30]}", "primary", callback_data=f"nx:gwm:v:{g['id']}"
-                if prefix == "my" else f"nx:gwm:o:{g['id']}")] for g in rows]
+                if prefix in ("my", "mya", "arc") else f"nx:gwm:o:{g['id']}")] for g in rows]
     if more:
         kb.append([ibtn("➡️ Keyingi", callback_data=f"nx:gwm:{prefix}:{rows[-1]['id']}")])
     if back:
@@ -637,8 +647,14 @@ async def manage_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
     act = p[2]
     arg = int(p[3]) if len(p) > 3 and p[3].isdigit() else 0
     edit = E(cb)
-    if act in ("my", "act", "joined"):
-        if act == "my":
+    if act in ("my", "act", "joined", "mya", "arc"):
+        if act == "mya":
+            rows, more = gw.list_owner_status(uid, gw.ACTIVE_STATUSES, arg)
+            await edit(*list_view("🟢 Faol konkurslarim", rows, more, "mya"))
+        elif act == "arc":
+            rows, more = gw.list_owner_status(uid, gw.ARCHIVE_STATUSES, arg)
+            await edit(*list_view("🗄 Arxiv", rows, more, "arc"))
+        elif act == "my":
             rows, more = gw.list_by_owner(uid, arg)
             await edit(*list_view("📋 Mening konkurslarim", rows, more, "my"))
         elif act == "act":
@@ -661,7 +677,7 @@ async def manage_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await state.clear()
         await edit(*manage_view(g))
     elif act == "lnk":
-        await cb.message.answer(f"https://t.me/{botinfo.username}?start=gw_{arg}")
+        await cb.message.answer(gw.deep_link(botinfo.username, arg))
     elif act == "pl":
         before = int(p[4]) if len(p) > 4 and p[4].isdigit() else 0
         rows, more = gw.participants_page(arg, before)
@@ -689,6 +705,53 @@ async def manage_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         if not ok:
             await cb.message.answer("Konkurs allaqachon yakunlangan yoki faol emas.")
         return
+    elif act == "rr":      # qayta tanlash: kimni almashtiramiz?
+        ws = gw.winners_of(arg)
+        rows = [[ibtn(f"{w['place']}. " + (f"@{w['username']}" if w["username"] else escape(w["name"] or str(w["user_id"]))),
+                      callback_data=f"nx:gwm:rro:{arg}:{w['user_id']}")] for w in ws]
+        rows.append([ibtn("⬅️ Orqaga", callback_data=f"nx:gwm:v:{arg}")])
+        await edit("Javob bermagan yoki shartni buzgan g'olibni tanlang. Uning o'rniga qatnashuvchilardan yangi g'olib "
+                   "tasodifiy tanlanadi:", kb_of(rows))
+    elif act == "rro" and len(p) > 4 and p[4].isdigit():
+        await edit("Bu g'olib almashtirilsinmi? Eski g'olib yozuvi arxivda qoladi.", kb_of([[
+            ibtn("✅ Ha, almashtirish", "danger", callback_data=f"nx:gwm:rry:{arg}:{p[4]}"),
+            ibtn("Yo'q", callback_data=f"nx:gwm:v:{arg}")]]))
+    elif act == "rry" and len(p) > 4 and p[4].isdigit():
+        new_uid = await pick_replacement(bot, arg)
+        if not new_uid:
+            await cb.answer("Almashtirish uchun mos qatnashuvchi qolmadi.", show_alert=True)
+            return
+        ok, msg = gw.replace_winner(arg, int(p[4]), new_uid, uid, "tashkilotchi qayta tanladi", by_owner=True)
+        await cb.answer(msg, show_alert=True)
+        if ok:
+            g2 = gw.get(arg)
+            notifier.enqueue(new_uid, f"🏆 Tabriklaymiz! Siz «{escape(g2['title'])}» konkursida g'olib bo'ldingiz!\n"
+                             f"Sovrin: <b>{escape(g2['prize'])}</b>\nTashkilotchi: {escape(gw.who(g2['owner_id']))}", "giveaway_win")
+            try:
+                await bot.send_message(g2["post_chat_id"], gw.result_text(g2, gw.winners_of(arg)),
+                                       reply_to_message_id=g2["post_message_id"])
+            except Exception:
+                logging.info("qayta tanlash natijasini postga yozib bo'lmadi (#%s)", arg)
+        await edit(*manage_view(gw.get(arg)))
+        return
+    elif act == "dl":      # topshirish tasdig'i
+        ws, done = gw.winners_of(arg), gw.delivered_ids(arg)
+        rows = [[ibtn(("✅ " if w["user_id"] in done else "☐ ") + (f"@{w['username']}" if w["username"] else escape(w["name"] or str(w["user_id"]))),
+                      callback_data=f"nx:gwm:dlo:{arg}:{w['user_id']}")] for w in ws]
+        rows.append([ibtn("⬅️ Orqaga", callback_data=f"nx:gwm:v:{arg}")])
+        await edit("Sovrin topshirilgan g'olibni belgilang:", kb_of(rows))
+    elif act == "dlo" and len(p) > 4 and p[4].isdigit():
+        ok, msg = gw.mark_delivered(arg, int(p[4]), uid)
+        await cb.answer(msg)
+        ws, done = gw.winners_of(arg), gw.delivered_ids(arg)
+        rows = [[ibtn(("✅ " if w["user_id"] in done else "☐ ") + (f"@{w['username']}" if w["username"] else escape(w["name"] or str(w["user_id"]))),
+                      callback_data=f"nx:gwm:dlo:{arg}:{w['user_id']}")] for w in ws]
+        rows.append([ibtn("⬅️ Orqaga", callback_data=f"nx:gwm:v:{arg}")])
+        await edit("Sovrin topshirilgan g'olibni belgilang:", kb_of(rows))
+        return
+    elif act == "cp":
+        lines = [f"• {gw.fmt_local(c['created'])}: {escape(c['reason'] or '—')}" for c in gw.complaints_of(arg)]
+        await edit("<b>🚩 Shikoyatlar</b>\n\n" + ("\n".join(lines) or "Yo'q."), kb_of([[ibtn("⬅️ Orqaga", callback_data=f"nx:gwm:v:{arg}")]]))
     elif act == "can":
         await edit("Konkursni bekor qilasizmi? Bu qaytarilmaydi.", kb_of([[
             ibtn("✅ Ha, bekor qilish", "danger", callback_data=f"nx:gwm:cano:{arg}"), ibtn("Yo'q", callback_data=f"nx:gwm:v:{arg}")]]))
@@ -727,13 +790,30 @@ async def edit_value(message: Message, state: FSMContext, bot: Bot):
         await message.answer(*manage_view(g)[:1], reply_markup=manage_view(g)[1])
 
 
+async def pick_replacement(bot: Bot, gid: int):
+    """Hech qachon g'olib bo'lmagan, shartlarga (obuna) hali rioya qilayotgan tasodifiy qatnashuvchi yoki None."""
+    import sub
+    chans = gw.channels(gid)
+    for cand in gw.reroll_candidates(gid):
+        ok = True
+        for ch in chans:
+            if await sub.is_member(bot, ch["chat_id"], cand) is False:
+                ok = False
+                break
+        if ok:
+            return cand
+    return None
+
+
 # ---------- postni yangilash ----------
 
 async def refresh_post(bot: Bot, g, finished: bool = False, joined: int | None = None) -> None:
     if not g or not g["post_message_id"]:
         return
+    if joined is None:
+        joined = gw.participants_count(g["id"])
     text = gw.render_post(g, gw.channels(g["id"]), joined=joined, finished=finished)
-    url = f"https://t.me/{botinfo.username}?start=gw_{g['id']}"
+    url = gw.deep_link(botinfo.username, g["id"])
     kb = None if finished else kb_of([[ibtn(g["button_text"], "success", url=url)]])
     try:
         if g["media_type"]:
@@ -743,6 +823,31 @@ async def refresh_post(bot: Bot, g, finished: bool = False, joined: int | None =
                                         link_preview_options=LinkPreviewOptions(is_disabled=True))
     except Exception:
         logging.info("konkurs postini yangilab bo'lmadi (#%s)", g["id"])
+
+
+_last_refresh: dict[int, float] = {}
+_refresh_tasks: set = set()
+
+
+def schedule_refresh(bot: Bot, gid: int, min_gap: float = 60.0) -> None:
+    """Postdagi «Qatnashmoqda» sonini kamida `min_gap` soniyada bir marta yangilaydi (Telegram edit limiti uchun)."""
+    import time as _t
+    if any(getattr(t, "_gid", None) == gid for t in _refresh_tasks):
+        return
+
+    async def run():
+        wait = min_gap - (_t.time() - _last_refresh.get(gid, 0))
+        if wait > 0:
+            await asyncio.sleep(wait)
+        g = gw.get(gid)
+        if g and g["status"] == "active":
+            await refresh_post(bot, g)
+        _last_refresh[gid] = _t.time()
+
+    task = asyncio.create_task(run())
+    task._gid = gid
+    _refresh_tasks.add(task)
+    task.add_done_callback(_refresh_tasks.discard)
 
 
 async def mark_post(bot: Bot, g, note: str) -> None:

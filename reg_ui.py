@@ -102,7 +102,7 @@ async def handle_start(message: Message, state: FSMContext, bot: Bot, args: str 
         from guide import lang_kb
         await message.answer(i18n.PICK_TEXT, reply_markup=lang_kb())
         return
-    if payload.startswith("gw_"):
+    if _gw_id(payload):
         if reg.allowed(u.id):
             await open_payload(message, bot, payload)
             return
@@ -110,10 +110,16 @@ async def handle_start(message: Message, state: FSMContext, bot: Bot, args: str 
     await send_start(message, u, bot)
 
 
+def _gw_id(payload: str):
+    import giveaway
+    return giveaway.parse_payload(payload)
+
+
 async def open_payload(message: Message, bot: Bot, payload: str) -> None:
-    if payload.startswith("gw_") and payload[3:].isdigit():
+    gid = _gw_id(payload)
+    if gid:
         import giveaway_ui
-        await giveaway_ui.open_giveaway(message, bot, int(payload[3:]), message.chat.id)
+        await giveaway_ui.open_giveaway(message, bot, gid, message.chat.id)
 
 
 @router.message(F.contact)
@@ -148,7 +154,7 @@ async def got_contact(message: Message, bot: Bot):
         logging.exception("ro'yxatdan o'tgach obunani tekshirib bo'lmadi")
     await message.answer(botcfg.tt("phone_ok", lang, name=_name(u)), reply_markup=main_kb(u.id))
     payload = reg.pop_payload(u.id)
-    if payload.startswith("gw_"):
+    if _gw_id(payload):
         await open_payload(message, bot, payload)
     else:
         await botcfg.send(message, "welcome", reply_markup=main_kb(u.id), lang=lang, name=_name(u))

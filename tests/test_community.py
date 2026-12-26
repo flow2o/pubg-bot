@@ -493,7 +493,9 @@ def test_giveaway_complaints_and_post_render():
     g = gw.get(gid)
     html = gw.render_post(g, [{"title": "Kanal", "url": "https://t.me/k"}], joined=5)
     assert "&lt;b&gt;x&lt;/b&gt;" in html                                  # foydalanuvchi matni xavfsiz (escape)
-    assert "Sovrin" in html and "javobgar" in html and "Tugash vaqti" in html and "Kanal" in html
+    assert "Sovrin" in html and "Tugaydi" in html and "Kanal" in html and "Qatnashmoqda:</b> 5" in html
+    # qisqa post: tashkilotchi, g'oliblar soni va javobgarlik izohi postda yo'q (ular boshqaruvda)
+    assert "Tashkilotchi" not in html and "G'oliblar soni" not in html and "javobgar" not in html
 
 
 # ---------- 25, 26: Bot Editor ----------
