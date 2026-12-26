@@ -135,3 +135,24 @@ async def test_pause_answers_in_private():
         assert len(rec.calls) == 1 and "ta'mirda" in rec.calls[0]
     finally:
         db.set_text("paused", "0")
+
+
+def test_restore_recreates_guard_tables(tmp_path):
+    # Zaxirada gg_* jadvallari yo'q bo'lsa (eski versiya), tiklashdan keyin ular qayta yaratilishi kerak;
+    # aks holda guruh fon vazifasi "no such table: gg_jobs" bilan har tsiklda yiqiladi
+    db.conn.commit()
+    snap = backup.snapshot()
+    f = tmp_path / "old.db"
+    f.write_bytes(snap.read_bytes())
+    snap.unlink(missing_ok=True)
+    con = sqlite3.connect(f)
+    for t in ("gg_jobs", "gg_log", "gg_pending", "gg_required", "gg_settings", "gg_chats",
+              "gg_warns", "gg_trusted"):
+        con.execute(f"DROP TABLE IF EXISTS {t}")
+    con.commit()
+    con.close()
+    ok, info = backup.restore_from(f)
+    assert ok, info
+    names = {r[0] for r in db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "gg_jobs" in names and "gg_pending" in names
+    db.conn.execute("SELECT COUNT(*) FROM gg_jobs").fetchone()

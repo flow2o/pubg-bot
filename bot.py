@@ -592,7 +592,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: community-5 (giveaway qisqa post+deep-link, avto xabar akkaunt kartasi, SQLite lock, AI gate, stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: community-7 (giveaway qisqa post+deep-link, avto xabar akkaunt kartasi, SQLite lock, AI gate, stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 

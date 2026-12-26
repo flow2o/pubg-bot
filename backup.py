@@ -280,6 +280,10 @@ def restore_from(path) -> tuple[bool, str]:
         db.init()  # eski zaxira bo'lsa, yangi ustun va jadvallar qo'shiladi
         import auto_message_db
         auto_message_db.init()  # AVTO XABAR jadvallari eski zaxirada yo'q bo'lishi mumkin
+        import ptsdb
+        ptsdb.init()
+        import guard_db
+        guard_db.init()  # guruh boshqaruvi (gg_*) jadvallari eski zaxirada bo'lmasligi mumkin
     except Exception as e:
         logging.exception("tiklangan baza sxemasi mos kelmadi")
         back = sqlite3.connect(pre)
