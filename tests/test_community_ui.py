@@ -164,7 +164,8 @@ async def test_grace_user_can_skip_then_blocked_after_grace():
 def test_main_menu_layout_and_admin_button():
     user = mk()
     kb = common.community_kb(user)
-    assert labels(kb) == [["FOR HOST"], ["SCRIMS & FREE AGENTS"], ["PROFIL", "GIVEAWAY"], ["REFERAL", "YORDAM"]] or labels(kb)[:4] == [["FOR HOST"], ["SCRIMS & FREE AGENTS"], ["PROFIL", "GIVEAWAY"], ["REFERAL", "YORDAM"]]
+    # V8: AVTO XABAR hammaga ochiq — birinchi qatorda
+    assert labels(kb)[:5] == [["AVTO XABAR"], ["FOR HOST"], ["SCRIMS & FREE AGENTS"], ["PROFIL", "GIVEAWAY"], ["REFERAL", "YORDAM"]]
     flat = [b for r in labels(kb) for b in r]
     assert common.BTN_ADMIN not in flat                                  # oddiy foydalanuvchiga admin tugmasi ko'rinmaydi
     assert not any("stars" in b.lower() or "premium" in b.lower() for b in flat)

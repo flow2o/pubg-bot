@@ -284,17 +284,6 @@ def test_permission_error_logged_and_group_disabled_after_streak(env):
     assert all(t != -100 for t, _ in client.sent[-1:])           # o'chirilgan guruhga yuborilmaydi
 
 
-def test_revoked_admin_permission_pauses_job(env, monkeypatch):
-    client, bot = env
-    jid = make_job(2)
-    am.start_job(OWNER, jid)
-    adb.set_setting("perm_mode", "list")
-    adb.set_setting("allowed_admins", "")
-    run(sender.run_cycle(bot, jid))
-    assert client.sent == [] and adb.get_job(jid)["status"] == "paused"
-    assert "ruxsat" in adb.get_job(jid)["pause_reason"]
-
-
 def test_account_lost_pauses_job(env, monkeypatch):
     client, bot = env
     jid = make_job(1)
@@ -382,16 +371,12 @@ def test_delete_keeps_history():
 
 
 def test_permissions():
+    # V8: AVTO XABAR hammaga ochiq — admin/oddiy foydalanuvchi farqi yo'q
     db.set_role(8101, "admin")
     db.set_role(8102, "user")
-    adb.set_setting("perm_mode", "all")
-    assert adb.is_allowed(8101) and not adb.is_allowed(8102)
     adb.set_setting("perm_mode", "list")
     adb.set_setting("allowed_admins", "")
-    assert not adb.is_allowed(8101)
-    adb.set_setting("allowed_admins", "8101")
-    assert adb.is_allowed(8101)
-    adb.set_setting("perm_mode", "all")
+    assert adb.is_allowed(8101) and adb.is_allowed(8102)
 
 
 # ---------------------------------------------------------------- tugmalar oqimi
@@ -536,9 +521,9 @@ def test_non_super_cannot_change_safety_and_denied_users(env):
     other = adb.create_job(9999, "boshqa")
     cb = tap(f"am:job:{other}", state, bot)
     assert cb.answers[-1][1] is True
-    # ruxsatsiz foydalanuvchi: filtr rad etadi
+    # V8: hamma foydalanuvchi uchun ochiq (bot bo'lmagan, bloklanmagan)
     f = ui.Allowed()
-    assert run(f(NS(from_user=NS(id=123456)))) is False
+    assert run(f(NS(from_user=NS(id=123456, is_bot=False)))) is True
 
 
 def test_template_roundtrip(env):

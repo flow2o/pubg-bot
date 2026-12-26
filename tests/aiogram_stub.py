@@ -53,6 +53,7 @@ def install():
             self.message = _Reg()
             self.callback_query = _Reg()
             self.my_chat_member = _Reg()
+            self.channel_post = _Reg()
             self.chat_member = _Reg()
             self.inline_query = _Reg()
 
@@ -87,7 +88,7 @@ def install():
     types_ns = {n: _Obj for n in ("CallbackQuery", "InlineKeyboardMarkup", "InlineKeyboardButton", "KeyboardButton",
                                   "Message", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "CopyTextButton",
                                   "BufferedInputFile", "InputMediaPhoto", "BotCommand", "FSInputFile", "User", "Chat",
-                                  "BotCommandScopeChat", "BotCommandScopeDefault", "ChatMemberUpdated", "InlineQuery", "InlineQueryResultArticle",
+                                  "BotCommandScopeChat", "BotCommandScopeDefault", "BotCommandScopeAllChatAdministrators", "ChatMemberUpdated", "InlineQuery", "InlineQueryResultArticle",
                                   "InputTextMessageContent", "ReplyKeyboardMarkup", "WebAppInfo", "Update", "LinkPreviewOptions", "MessageEntity")}
     mod("aiogram", BaseMiddleware=object, F=MagicMock(), Router=Router, Bot=_Obj, Dispatcher=_Obj)
     mod("aiogram.types", **types_ns)

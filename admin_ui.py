@@ -46,9 +46,11 @@ def panel_view():
         [("🔔 Xabarnomalar", "nx:nt", "primary"), ("📈 Statistika", "adm:stats", "primary")],
         [("🛡 Adminlar va huquqlar", "nx:perm", "primary"), ("💾 Database va backup", "nx:db", "primary")],
         [("🧾 Audit log", "nx:audit:0", "primary"), ("🌐 Scrims & Free Agents", "nx:asc", "primary")],
+        [("🆕 Yangi funksiyalar (v5 dan keyin)", "nx:new", "success")],
         [("📢 AVTO XABAR", "am:menu", "success"),
          ("📸 Screenshot rez: " + ("✅ ochiq" if pro_on else "⛔ yopiq"), "nx:proopen", "primary")],
-        [("🤖 AI o'qish: " + ("yoqilgan" if ai_on else "o'chiq"), "nx:aivis", "primary")],
+        [("🤖 AI o'qish: " + ("yoqilgan" if ai_on else "o'chiq"), "nx:aivis", "primary"),
+         ("🧹 CHATCLEANER", "cc:menu", "primary")],
         [("🗂 Eski panel", "adm:legacy", "primary")],
         [("▶️ Botni yoqish" if paused else "⏸ Botni vaqtincha to'xtatish", "adm:pause", "success" if paused else "danger")],
     ]
@@ -82,6 +84,49 @@ async def cb_ai_vis(cb: CallbackQuery):
     note = "" if ai_vision.api_key() else "\n(GEMINI_API_KEY hali Render'da yo'q: shu paytgacha lokal OCR ishlaydi.)"
     await cb.answer(("AI o'qish yoqildi." if on else "AI o'qish o'chirildi, lokal OCR ishlaydi.") + note, show_alert=True)
     await edit(cb, *panel_view())
+
+
+def new_features_view():
+    """v5 dan keyin qo'shilgan funksiyalar uchun alohida bo'lim."""
+    text = (
+        "<b>🆕 Yangi funksiyalar (v5 dan keyin)</b>\n\n"
+        "🛡 <b>Guruh moderatsiyasi</b> — /guruh orqali sozlanadi: anti-spam, majburiy obuna, "
+        "captcha, qo'shilish so'rovlari, xush kelibsiz xabari. Admin buyruqlari: /mute, /unmute, "
+        "/ban, /kick, /warn, /trust.\n"
+        "🧹 <b>CHATCLEANER</b> — guruhdagi servis xabarlar va ortiqcha xabarlarni tozalash statistikasi.\n"
+        "🎰 <b>Slot teg</b> — HOST slotlarida teg va ulanish ma'lumoti.\n"
+        "📢 <b>AVTO XABAR</b> — endi hammaga ochiq: har kim o'z akkauntini ulab, o'z xabarini avto yuborishi mumkin.\n\n"
+        "Kerakli bo'limni tanlang:"
+    )
+    rows = [
+        [("🛡 Guruh moderatsiyasi", "nx:new:gg", "success")],
+        [("🧹 CHATCLEANER", "cc:menu", "primary")],
+        [("📢 AVTO XABAR", "am:menu", "success")],
+        [("⬅️ Admin panel", "nx:ap", "primary")],
+    ]
+    return text, K(rows)
+
+
+@router.callback_query(F.data == "nx:new")
+async def cb_new_features(cb: CallbackQuery, state: FSMContext):
+    if not is_admin(cb.from_user.id):
+        await cb.answer("Faqat admin.", show_alert=True)
+        return
+    await state.clear()
+    await edit(cb, *new_features_view())
+    await cb.answer()
+
+
+@router.callback_query(F.data == "nx:new:gg")
+async def cb_new_guard(cb: CallbackQuery):
+    if not is_admin(cb.from_user.id):
+        await cb.answer("Faqat admin.", show_alert=True)
+        return
+    await cb.answer()
+    await cb.message.answer(
+        "🛡 Guruh moderatsiyasi: guruhda /guruh buyrug'ini yuboring — sozlama paneli shaxsiy xabarda ochiladi.\n"
+        "Admin buyruqlari guruh menyusida ko'rinadi: /mute, /unmute, /ban, /kick, /warn, /trust."
+    )
 
 
 @router.callback_query(F.data == "nx:ap")

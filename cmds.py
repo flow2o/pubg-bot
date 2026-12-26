@@ -36,7 +36,8 @@ ADMIN = [("stats", "Statistika"), ("broadcast", "Xabar yuborish"), ("ban", "Blok
          ("pro", "PRO ruxsatlari"), ("logs", "Xatolar tarixi"), ("ping", "Bot tezligi"), ("tugma", "Tugmalarni tahrirlash"),
          ("backup", "Zaxira nusxa"), ("version", "Versiya"), ("hosts", "Hostlar ro'yxati"), ("addhost", "Host qo'shish"),
          ("delhost", "Host o'chirish"), ("addadmin", "Admin qo'shish"), ("deladmin", "Admin o'chirish"),
-         ("settext", "Matnni o'zgartirish"), ("avto", "AVTO XABAR"), ("ai", "AI o'qishni yoqish/o'chirish")]
+         ("settext", "Matnni o'zgartirish"), ("avto", "AVTO XABAR"), ("ai", "AI o'qishni yoqish/o'chirish"),
+         ("chatcleaner", "CHATCLEANER statistikasi")]
 
 
 def _cmds(rows):
@@ -58,6 +59,8 @@ async def set_menus(bot: Bot) -> None:
         await bot.set_my_commands(_cmds(PUBLIC + (HOST if common.host_open() else [])), scope=BotCommandScopeDefault())
     except Exception:
         logging.exception("set_my_commands(default)")
+    import chatcleaner
+    await chatcleaner.set_group_menu(bot)      # guruh adminlari uchun /newphoto
     ids = set(ADMIN_IDS)
     try:
         ids |= {r["id"] for r in db.conn.execute("SELECT id FROM users WHERE role IN ('host','admin')")}

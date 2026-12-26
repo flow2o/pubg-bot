@@ -71,3 +71,17 @@ python -m pytest -q                         # 90+ test (telethon bo'lsa test_aut
 python -m pytest -q tests/test_giveaway_am_v2.py
 ```
 Smoke-test: konkurs yarating → kanaldagi postni boshqa chatga forward qiling → «Qatnashish» ochilishini tekshiring; yakunlang → Arxiv → Topshirildi / Qayta tanlash; AVTO XABAR → Akkaunt → Tekshirish / Almashtirish / Uzish.
+
+## community-6
+- **Slot nomlari:** `/` va `|` dan keyingi qism teg hisoblanadi ("pro esports / pr" -> "pro esports"); faqat raqamdan iborat nom ("12- 701") saqlanadi, sana/vaqt qatorlari emas (`slotparse.strip_tag`).
+- **CHATCLEANER** (`chatcleaner.py`, `chatcleaner_ui.py`, `chatphoto.py`): kirdi/chiqdi xizmat xabari dispatcher'ning birinchi outer middleware'ida (`FastClean`) darhol o'chiriladi (bazaga murojaatsiz); bot admin bo'lganda rasm yo'q bo'lsa nom yozilgan avatar qo'yiladi; `/newphoto` faqat chat adminlari/bot adminlari, 10 s cooldown; statistika `cc_chats`, `cc_daily` jadvallarida; admin panel: 🧹 CHATCLEANER yoki `/chatcleaner`.
+- `PauseMiddleware` endi guruhlarda "ta'mirda" xabarini yubormaydi.
+- Eslatma: botni guruhga admin qilishda "Xabarlarni o'chirish" va "Guruh ma'lumotlarini o'zgartirish" huquqlari kerak. Jonli Telegramda sinalmagan.
+
+## community-7 va community-8
+- **Guruh moderatsiyasi** (`guard.py`, `guard_ui.py`, `guard_db.py`): majburiy obuna, anti-spam, qo'shilish so'rovlari, CAPTCHA, xush kelibsiz, admin buyruqlari (`/mute`, `/unmute`, `/ban`, `/kick`, `/warn`, `/trust`...). Cheklangan a'zolar `gg_mutes` jadvalida saqlanadi, `/unmute` faqat shularni ko'rsatadi.
+- **Mute oqimi:** muddat tugmalari (30 daqiqa, 1/2/12/24 soat) adminning lichkasiga yuboriladi; guruhda bitta xabar va "✅ Ruxsat berish" tugmasi chiqadi. Buyruq xabari darhol o'chadi.
+- **Tiklash:** `backup.restore_from` tiklashdan oldin `integrity_check` qiladi, sxema mos kelmasa eski bazani qaytaradi, `ptsdb`, `guard_db`, `chatcleaner` jadvallarini qayta yaratadi.
+- **Admin menyusi:** `guard.loop` ishga tushganda barcha ma'lum guruhlarda admin buyruqlarini qayta o'rnatadi.
+- **PRO:** 20 MB dan katta hujjat rad etiladi.
+- **Test izolyatsiyasi:** `test_community_ui` patch'ini `monkeypatch` bilan qaytariladigan qilindi.

@@ -76,8 +76,10 @@ def test_emergency_pause_scopes():
 def test_color_only_on_important_buttons():
     assert common._calm("Tasdiqlash", "success") == "success"
     assert common._calm("🚨 FAVQULODDA PAUZA", "danger") == "danger"
-    assert common._calm("Post yaratish", "primary") is None
-    assert common._calm("REFERAL", "success") is None
+    # V8: hamma tugmada rang bor — matnga qarab avtomatik
+    assert common._calm("Post yaratish", None) == "success"
+    assert common._calm("Bekor qilish", None) == "danger"
+    assert common._calm("Men haqimda", None) == "primary"
 
 
 def test_old_emoji_labels_still_open_sections():

@@ -22,7 +22,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 import db
-from common import NOT_SPECIAL, HostOnly
+from common import NOT_SPECIAL, AnyUser, ibtn
 
 try:
     from telethon import TelegramClient, errors, utils
@@ -46,8 +46,8 @@ PAGE_SIZE = 8
 PENDING_TTL = 600  # login seansi 10 daqiqa
 
 router = Router()
-router.message.filter(HostOnly())
-router.callback_query.filter(HostOnly())
+router.message.filter(AnyUser())
+router.callback_query.filter(AnyUser())
 
 
 class Login(StatesGroup):
@@ -349,12 +349,12 @@ async def _tell(bot: Bot, uid: int, text: str) -> None:
 def _kb(rows, back: str | None = "ub:menu") -> InlineKeyboardMarkup:
     rows = [list(r) for r in rows]
     if back:
-        rows.append([InlineKeyboardButton(text="Orqaga", callback_data=back)])
+        rows.append([ibtn(text="Orqaga", callback_data=back)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
-    return InlineKeyboardButton(text=text, callback_data=data)
+    return ibtn(text=text, callback_data=data)
 
 
 def menu_view(uid: int):

@@ -75,16 +75,16 @@ def settings_view(uid: int):
         ],
         [ibtn("➕ Boshqa vaqt (0 dan 600 gacha)", "primary", callback_data="st:edit:shift")],
         [
-            InlineKeyboardButton(text="Parol", callback_data="st:pwmenu"),
-            InlineKeyboardButton(text="Host lichkasi (kik)", callback_data="st:ctmenu"),
+            ibtn(text="Parol", callback_data="st:pwmenu"),
+            ibtn(text="Host lichkasi (kik)", callback_data="st:ctmenu"),
         ],
         [
-            InlineKeyboardButton(text="Ogohlantirish", callback_data="st:edit:note"),
-            InlineKeyboardButton(text="Kartalar", callback_data="st:edit:maps"),
+            ibtn(text="Ogohlantirish", callback_data="st:edit:note"),
+            ibtn(text="Kartalar", callback_data="st:edit:maps"),
         ],
-        [InlineKeyboardButton(text="Post qolipini o'zgartirish", callback_data="st:edit:template")],
-        [InlineKeyboardButton(text="Akkaunt va chatlar (avto yuborish)", callback_data="ub:menu")],
-        [InlineKeyboardButton(text="🌐 Til / Язык / Language", callback_data="lg:menu")],
+        [ibtn(text="Post qolipini o'zgartirish", callback_data="st:edit:template")],
+        [ibtn(text="Akkaunt va chatlar (avto yuborish)", callback_data="ub:menu")],
+        [ibtn(text="🌐 Til / Язык / Language", callback_data="lg:menu")],
     ]
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -137,8 +137,8 @@ def edit_kb(field: str) -> InlineKeyboardMarkup:
     reset = "🤖 Avtomatik (mening Telegramim)" if field == "contact" else "Standartga qaytarish"
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=reset, callback_data=f"st:reset:{field}")],
-            [InlineKeyboardButton(text="Bekor qilish", callback_data="st:cancel")],
+            [ibtn(text=reset, callback_data=f"st:reset:{field}")],
+            [ibtn(text="Bekor qilish", callback_data="st:cancel")],
         ]
     )
 
@@ -212,7 +212,7 @@ async def st_callback(cb: CallbackQuery, state: FSMContext):
                         InlineKeyboardMarkup(inline_keyboard=[
                             [ibtn("🔁 Carta bo'yicha (g1, g2…)", "primary", callback_data="st:pw:seq")],
                             [ibtn("📌 Doim bir xil", "success", callback_data="st:pw:fixed")],
-                            [InlineKeyboardButton(text="Orqaga", callback_data="st:cancel")]]))
+                            [ibtn(text="Orqaga", callback_data="st:cancel")]]))
 
     elif act == "pw":
         field = "prefix" if parts[2] == "seq" else "pwfixed"
@@ -229,7 +229,7 @@ async def st_callback(cb: CallbackQuery, state: FSMContext):
                         InlineKeyboardMarkup(inline_keyboard=[
                             [ibtn("🤖 Avtomatik (mening Telegramim)", "success", callback_data="st:reset:contact")],
                             [ibtn("✏️ Username yozish (@...)", "primary", callback_data="st:edit:contact")],
-                            [InlineKeyboardButton(text="Orqaga", callback_data="st:cancel")]]))
+                            [ibtn(text="Orqaga", callback_data="st:cancel")]]))
 
     elif act == "edit" and parts[2] in RESETS:
         field = parts[2]

@@ -58,6 +58,8 @@ import slots
 import sub
 import guard
 import guard_db
+import chatcleaner
+import chatcleaner_ui
 import guard_ui     # guruh boshqaruvi va himoya (moduller 2,4,5,7,8,9) — /guruh paneli
 import userbot
 from storage import SqliteStorage
@@ -126,12 +128,10 @@ class PauseMiddleware(BaseMiddleware):
 
     async def __call__(self, handler, event, data):
         user = getattr(event, "from_user", None)
+        chat = getattr(event, "chat", None)
+        if chat is not None and chat.type != "private":     # guruhlarda "ta'mirda" xabari yuborilmaydi
+            return await handler(event, data)
         if user and db.get_text("paused", "0") == "1" and not is_admin(user.id):
-            # Guruh/kanalda javob bermaymiz: pauza paytida har bir xabarga "ta'mirda" yozish guruhni spamga aylantiradi
-            msg = event if hasattr(event, "chat") else getattr(event, "message", None)
-            chat = getattr(msg, "chat", None)
-            if chat is not None and getattr(chat, "type", "private") != "private":
-                return None
             text = ("🛠 Bot vaqtincha ta'mirda. Muammo bo'lsa @sayfullayev2o ga yozing.")
             try:
                 if hasattr(event, "data"):
@@ -238,11 +238,11 @@ def confirm_text(uid: int, data: dict, editing: bool = False) -> str:
 def confirm_kb(data: dict, editing: bool = False) -> InlineKeyboardMarkup:
     if editing:
         return InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text="⬅️ Orqaga", callback_data="pf:view")]]
+            inline_keyboard=[[ibtn(text="⬅️ Orqaga", callback_data="pf:view")]]
         )
     rows = [[ibtn("✅ To'g'ri", "success", callback_data="pf:ok")]]
     alts = [
-        InlineKeyboardButton(text=c, callback_data=f"pf:alt:{i}")
+        ibtn(text=c, callback_data=f"pf:alt:{i}")
         for i, c in enumerate(data["cands"])
         if i != data["sel"]
     ]
@@ -325,7 +325,7 @@ async def btn_channels(message: Message, state: FSMContext):
     markup = None
     if chans:
         markup = InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text=c["title"], url=c["url"])] for c in chans]
+            inline_keyboard=[[ibtn(text=c["title"], url=c["url"])] for c in chans]
         )
     await message.answer(db.get_text("channels", default), reply_markup=markup)
 
@@ -592,7 +592,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: community-7 (giveaway qisqa post+deep-link, avto xabar akkaunt kartasi, SQLite lock, AI gate, stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: community-8 (chatcleaner, slot teg, guruh moderatsiyasi, giveaway qisqa post+deep-link, avto xabar akkaunt kartasi, SQLite lock, AI gate, stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
@@ -644,6 +644,7 @@ async def main():
         db.set_role(aid, "admin")
     botcfg.init()      # Bot Editor sozlamalari (matn, tugma nomlari, menyu joylashuvi)
     guard_db.init()    # guruh boshqaruvi jadvallari (gg_*), mavjud jadvallarga tegmaydi
+    chatcleaner.init()  # CHATCLEANER jadvallari (cc_chats, cc_daily)
 
     bot = Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     await botinfo.load(bot)   # havolalar uchun bot username
@@ -662,6 +663,8 @@ async def main():
     dp.errors.register(on_error)
     # Majburiy obuna: adminlardan tashqari hamma uchun, har qanday handler'dan oldin
     dp.callback_query.outer_middleware(StaleCallbackMiddleware())
+    # CHATCLEANER: kirdi/chiqdi xabarini hamma tekshiruvdan OLDIN, kechiktirmay o'chiradi
+    dp.message.outer_middleware(chatcleaner.FastClean())
     dp.message.outer_middleware(i18n.InboundLang())
     dp.callback_query.outer_middleware(i18n.InboundLang())
     dp.message.outer_middleware(PauseMiddleware())
@@ -675,6 +678,8 @@ async def main():
     # Tartib muhim: avval obuna tekshiruvi, menyu va post oqimi, keyin sozlamalar va admin panel
     dp.include_router(guard_ui.group_router)    # guruh buyruqlari, my_chat_member, join request: birinchi
     dp.include_router(guard_ui.private_router)  # /guruh sozlama paneli (faqat adminlar)
+    dp.include_router(chatcleaner.router)       # /newphoto, bot admin bo'lganda rasm
+    dp.include_router(chatcleaner_ui.router)    # admin: CHATCLEANER statistikasi
     dp.include_router(sub.router)
     dp.include_router(reg_ui.router)       # telefon raqami (Contact)
     dp.include_router(auto_message_ui.router)       # AVTO XABAR (faqat ruxsatli adminlar)

@@ -120,7 +120,8 @@ async def test_pause_silent_in_group():
     try:
         m, rec = _event("supergroup")
         res, called = await _run_pause(m)
-        assert res is None and not called
+        # guruhda "ta'mirda" javobi yuborilmaydi, xabar esa handler'ga o'tadi
+        assert res == "handled" and called == [True]
         assert rec.calls == []
     finally:
         db.set_text("paused", "0")

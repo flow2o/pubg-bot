@@ -23,6 +23,8 @@ from aiogram.types import (CallbackQuery, ChatJoinRequest, ChatMemberUpdated, In
                            InlineKeyboardMarkup, Message)
 
 import common
+
+ibtn = common.ibtn
 import db
 import guard
 import guard_db as gdb
@@ -95,7 +97,7 @@ async def _delete_quiet(message: Message) -> None:
 
 def _kb(rows: list[list[tuple[str, str]]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=t, callback_data=d) for t, d in row] for row in rows
+        [ibtn(text=t, callback_data=d) for t, d in row] for row in rows
     ])
 
 
@@ -228,6 +230,7 @@ async def on_admin_command(message: Message, command: CommandObject, bot: Bot):
     if target is None:
         await message.answer(_USAGE)
         return
+    btn = None   # mute bo'lsa: bitta xabar + bitta "Ruxsat berish" tugmasi
     uid, name = target
     if uid == bot.id:
         return
@@ -263,7 +266,8 @@ async def on_admin_command(message: Message, command: CommandObject, bot: Bot):
                 secs = guard.cfg_int(chat.id, "mute_min") * 60 if cmd == "mute" else 0
             if cmd == "mute":
                 await guard.restrict(bot, chat.id, uid, secs, name=name)
-                text = f"🔇 {target_m} {guard.fmt_duration(secs)} yozishdan cheklandi.\nAdmin: {actor_m}"
+                text = f"🔇 {target_m} yozish rejimiga tushdi\n• Muddat: {guard.fmt_duration(secs)}"
+                btn = _kb([[("✅ Ruxsat berish", f"gg:um:{chat.id}:{uid}")]])
             else:
                 await guard.ban(bot, chat.id, uid, secs)
                 text = f"🚫 {target_m} guruhdan chiqarildi ({guard.fmt_duration(secs)}).\nAdmin: {actor_m}"
@@ -294,8 +298,8 @@ async def on_admin_command(message: Message, command: CommandObject, bot: Bot):
         await message.answer("⚠️ Amal bajarilmadi. Botda «A'zolarni cheklash» huquqi borligini tekshiring.")
         return
     gdb.log(chat.id, f"cmd_{cmd}", uid, f"by {actor.id}")
-    await _delete_quiet(message)                       # buyruq xabari guruhda qolmasin
-    await guard.send_notice(bot, chat.id, text, ttl=30)  # natija 30 soniyadan keyin o'chadi
+    await _delete_quiet(message)                       # buyruq xabari darhol o'chadi
+    await bot.send_message(chat.id, text, reply_markup=btn, disable_web_page_preview=True)
 
 
 @group_router.message(GROUP, Command("obuna", "obunaolib"))
@@ -358,8 +362,7 @@ async def on_unmute_pick(cb: CallbackQuery, bot: Bot):
         await cb.answer("Amal bajarilmadi. Botda huquq yetarli emasmi?", show_alert=True)
         return
     await cb.answer("Bajarildi")
-    await _safe_edit(cb, f"🔈 <a href=\"tg://user?id={uid}\">foydalanuvchi</a> ga yozish ruxsati qaytarildi.\n"
-                         f"Admin: {guard.mention(cb.from_user.id, cb.from_user.full_name)}")
+    await _safe_edit(cb, f"🔈 <a href=\"tg://user?id={uid}\">foydalanuvchi</a> ga yozish ruxsati qaytarildi.")
     gdb.log(cid, "cmd_unmute", uid, f"by {cb.from_user.id}")
 
 
@@ -371,18 +374,18 @@ async def on_mute_pick(cb: CallbackQuery, bot: Bot):
         await cb.answer("Bu tugma faqat adminlar uchun.", show_alert=True)
         return
     await cb.answer()   # darhol javob: tugma tez ishlasin
-    actor_m = guard.mention(cb.from_user.id, cb.from_user.full_name)
     target_m = f"<a href=\"tg://user?id={uid}\">foydalanuvchi</a>"
     try:
         await guard.restrict(bot, cid, uid, secs)
     except TelegramAPIError:
         await _safe_edit(cb, "⚠️ Amal bajarilmadi. Botda «A'zolarni cheklash» huquqi borligini tekshiring.")
         return
-    # admin lichkasidagi tasdiq (faqat admin ko'radi)
-    await _safe_edit(cb, f"✅ {target_m} {guard.fmt_duration(secs)} yozishdan cheklandi.")
-    # guruhdagi qisqa natija: 30 soniyadan keyin o'chadi
-    await guard.send_notice(bot, cid, f"🔇 {target_m} {guard.fmt_duration(secs)} yozishdan cheklandi.\n"
-                                      f"Admin: {actor_m}", ttl=30)
+    # admin lichkasidagi tasdiq (faqat admin ko'radi): tugma shu yerda tugaydi
+    await _safe_edit(cb, f"✅ {target_m} {guard.fmt_duration(secs)} yozish rejimiga tushdi.")
+    # guruhda bitta xabar + "Ruxsat berish" tugmasi (o'chirilmaydi)
+    await bot.send_message(cid, f"🔇 {target_m} yozish rejimiga tushdi\n• Muddat: {guard.fmt_duration(secs)}",
+                           reply_markup=_kb([[("✅ Ruxsat berish", f"gg:um:{cid}:{uid}")]]),
+                           disable_web_page_preview=True)
     gdb.log(cid, "cmd_mute", uid, f"by {cb.from_user.id}")
 
 
@@ -446,8 +449,8 @@ async def _sub_notice(bot: Bot, chat_id: int, uid: int, name: str, missing) -> N
     rows = []
     for r in missing:
         if r["url"]:
-            rows.append([InlineKeyboardButton(text=f"📢 {r['title']}", url=r["url"])])
-    rows.append([InlineKeyboardButton(text="✅ Tekshirish", callback_data=f"gg:sb:{chat_id}:{uid}")])
+            rows.append([ibtn(text=f"📢 {r['title']}", url=r["url"])])
+    rows.append([ibtn(text="✅ Tekshirish", callback_data=f"gg:sb:{chat_id}:{uid}")])
     names = "\n".join(f"• {escape(r['title'])}" for r in missing)
     text = (f"{guard.mention(uid, name)}, guruhda yozish uchun quyidagi kanal(lar)ga a'zo bo'ling, "
             f"so'ng «✅ Tekshirish» ni bosing:\n{names}")

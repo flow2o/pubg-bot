@@ -237,8 +237,9 @@ def release_lease(owner: str, name: str = "scheduler") -> None:
 
 
 def is_allowed(uid: int) -> bool:
-    """AVTO XABAR bo'limiga kirish huquqi. Bosh admin doim; boshqa adminlar `perm_mode` ga qarab."""
-    from common import is_admin, is_super
+    """AVTO XABAR bo'limiga kirish: hamma uchun ochiq (har kim o'z akkauntini ulab ishlatadi)."""
+    return True
+    from common import is_admin, is_super  # eski (admin cheklovi) mantiq: endi ishlatilmaydi
     if is_super(uid):
         return True
     if not is_admin(uid):

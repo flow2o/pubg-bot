@@ -14,7 +14,7 @@ import backup
 import db
 import uptime
 from admin import build
-from common import NOT_SPECIAL, TZ, AdminOnly
+from common import NOT_SPECIAL, TZ, AdminOnly, ibtn
 
 router = Router()
 router.message.filter(AdminOnly())
@@ -143,11 +143,11 @@ def act_view(page: int = 0):
         nav.append(("➡️", f"ax:act:{page + 1}", "primary"))
     kb = build(items, width=2, back=None)
     from aiogram.types import InlineKeyboardButton
-    extra = [InlineKeyboardButton(text=t, callback_data=d) for t, d, _ in nav]
+    extra = [ibtn(text=t, callback_data=d) for t, d, _ in nav]
     rows_kb = list(kb.inline_keyboard)
     if extra:
         rows_kb.append(extra)
-    rows_kb.append([InlineKeyboardButton(text="Orqaga", callback_data="adm:menu")])
+    rows_kb.append([ibtn(text="Orqaga", callback_data="adm:menu")])
     kb.inline_keyboard = rows_kb
     return text, kb
 

@@ -20,6 +20,10 @@ _TAGS = re.compile(r"(?:https?://)?t\.me/\S+|@\w+", re.IGNORECASE)
 
 _TIME_LINE = re.compile(r"^[^\w\n]*\d{1,2}:\d{2}")
 
+# Faqat raqamdan iborat jamoa nomi ("12- 701") ruxsat; sana ("26.12", "26/12/2026") esa emas.
+_DIGITS_NAME = re.compile(r"\d{1,6}")
+_DATE_LIKE = re.compile(r"^\d{1,2}\s*[./]\s*\d{1,2}(?:\s*[./]\s*\d{2,4})?$")
+
 # "🚫1 - вход🩵" kabi band / bo'sh qatorlar jamoa emas
 _RESERVED = re.compile(
     r"^[^\w]*(вход|вxод|vhod|vxod|kirish|input|empty|free|vacant|bo'?sh)[^\w]*$", re.IGNORECASE
@@ -29,6 +33,16 @@ _RESERVED = re.compile(
 _DROP_CATS = {"So", "Sk", "Cf", "Cs", "Co", "Cn", "Me"}  # emoji, belgilar, ko'rinmas kodlar
 _DROP_CHARS = "\uFE0F\u200D\u20E3"
 _EDGE = " -–—|:•·~*_"
+
+
+def strip_tag(raw: str) -> str:
+    """Jamoa nomidan teg qismini olib tashlaydi: "pro esports / pr" -> "pro esports".
+
+    "|" yoki "/" dan keyingi hamma narsa teg (qisqa nom) hisoblanadi, @username va havolalar ham.
+    """
+    name = _TAGS.sub(" ", raw or "")
+    name = re.split(r"[|/\\]", name, maxsplit=1)[0]
+    return name
 
 
 def clean_name(name: str) -> str:
@@ -50,10 +64,12 @@ def _iter_slots(text: str):
         if not m:
             continue
         name = m.group(2).strip()
-        name = name.split("|", 1)[0]         # "CITY K | ck @uzs" -> "CITY K"
-        name = _TAGS.sub(" ", name)          # @teg va havolalarni olib tashlaymiz
-        if not name or not re.search(r"[^\W\d_]", name):   # kamida bitta harf bo'lsin
+        name = strip_tag(name)               # "CITY K | ck @uzs", "pro esports / pr" -> nom
+        has_letter = bool(re.search(r"[^\W\d_]", name))
+        if not name.strip():
             continue
+        if not has_letter and (_DATE_LIKE.match(line) or not _DIGITS_NAME.fullmatch(clean_name(name))):
+            continue                         # harfsiz nom faqat toza raqam bo'lsa ("701")
         if _RESERVED.match(name):
             continue
         name = clean_name(name)
@@ -75,9 +91,7 @@ def parse_slots(text: str) -> list[str]:
 
 def clean_team_name(raw: str, limit: int = 40) -> str:
     """Bitta jamoa nomini tozalaydi: "|" dan keyingi qism, @teglar, emoji va bezaklar olib tashlanadi."""
-    name = (raw or "").split("|", 1)[0]
-    name = _TAGS.sub(" ", name)
-    name = clean_name(name)
+    name = clean_name(strip_tag(raw))
     if not name or not re.search(r"\w", name) or _RESERVED.match(name):
         return ""
     return name[:limit].strip()

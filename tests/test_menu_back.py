@@ -47,7 +47,7 @@ def test_automsg_button_first_and_only_for_allowed():
     kb = common.community_kb(adm)
     assert labels(kb)[0] == ["AVTO XABAR"]
     plain = mk()
-    assert "AVTO XABAR" not in [b for r in labels(common.community_kb(plain)) for b in r]
+    assert "AVTO XABAR" in [b for r in labels(common.community_kb(plain)) for b in r]  # V8: hammaga ochiq
 
 
 def test_automsg_added_to_start_of_old_saved_layout():

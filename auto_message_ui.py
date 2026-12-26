@@ -27,10 +27,11 @@ SUPER_KEYS = {"min_gap_sec", "min_interval_min", "max_groups", "daily_limit", "d
 
 
 class Allowed(Filter):
-    """Server tomonda ham tekshiruv: faqat ruxsat berilgan adminlar."""
+    """AVTO XABAR hammaga ochiq: har kim (bot emas, bloklanmagan) foydalanishi mumkin."""
 
     async def __call__(self, event) -> bool:
-        return bool(getattr(event, "from_user", None)) and adb.is_allowed(event.from_user.id)
+        from common import AnyUser
+        return await AnyUser()(event)
 
 
 router = Router()

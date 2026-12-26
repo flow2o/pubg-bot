@@ -17,6 +17,8 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import ChatPermissions
 
 import common
+
+ibtn = common.ibtn
 import guard_db as gdb
 import sub
 
@@ -423,9 +425,9 @@ def captcha_text(uid: int, name: str, chat_id: int, question: str = "") -> str:
 def captcha_markup(kind: str, chat_id: int, uid: int, options: list[str] | None, cp_type: str):
     from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
     if cp_type == "math" and options:
-        row = [InlineKeyboardButton(text=o, callback_data=f"gg:ch:{kind}:{chat_id}:{uid}:{o}") for o in options]
+        row = [ibtn(text=o, callback_data=f"gg:ch:{kind}:{chat_id}:{uid}:{o}") for o in options]
         return InlineKeyboardMarkup(inline_keyboard=[row[:2], row[2:]])
-    btn = InlineKeyboardButton(text="✅ Men odamman", callback_data=f"gg:ok:{kind}:{chat_id}:{uid}")
+    btn = ibtn(text="✅ Men odamman", callback_data=f"gg:ok:{kind}:{chat_id}:{uid}")
     return InlineKeyboardMarkup(inline_keyboard=[[btn]])
 
 
@@ -586,7 +588,7 @@ def _buttons_from(raw: str):
             continue
         label, url = (x.strip() for x in line.split(" - ", 1))
         if label and url.lower().startswith(("http://", "https://")):
-            rows.append([InlineKeyboardButton(text=label[:64], url=url)])
+            rows.append([ibtn(text=label[:64], url=url)])
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 

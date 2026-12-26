@@ -284,6 +284,8 @@ def restore_from(path) -> tuple[bool, str]:
         ptsdb.init()
         import guard_db
         guard_db.init()  # guruh boshqaruvi (gg_*) jadvallari eski zaxirada bo'lmasligi mumkin
+        import chatcleaner
+        chatcleaner.init()  # CHATCLEANER jadvallari (cc_chats, cc_daily)
     except Exception as e:
         logging.exception("tiklangan baza sxemasi mos kelmadi")
         back = sqlite3.connect(pre)

@@ -440,7 +440,7 @@ def test_mute_with_reply_and_duration(answers):
     assert bot.names() == ["restrict", "send"]
     assert bot.calls[0][2] == MEMBER and bot.calls[0][3] is guard.MUTED and bot.calls[0][4] is not None
     notice = bot.calls[1][2]
-    assert "2 soat" in notice and "Admin" in notice     # natija guruhda, 30 soniyadan keyin o'chadi
+    assert "2 soat" in notice and "Bezovta" in notice   # guruhda bitta xabar, sabab va admin yozuvisiz
 
 
 def test_mute_without_duration_shows_buttons(answers, monkeypatch):

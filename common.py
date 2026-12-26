@@ -139,6 +139,16 @@ class HostOnly(Filter):
         return bool(event.from_user) and is_host(event.from_user.id)
 
 
+class AnyUser(Filter):
+    """Hamma foydalanuvchi (botdan bloklanmagan, bot emas). AVTO XABAR va akkaunt ulash uchun."""
+    async def __call__(self, event) -> bool:
+        u = getattr(event, "from_user", None)
+        if not u or u.is_bot:
+            return False
+        import reg
+        return not reg.is_banned(u.id)
+
+
 class AdminOnly(Filter):
     async def __call__(self, event) -> bool:
         return bool(event.from_user) and is_admin(event.from_user.id)
@@ -178,9 +188,20 @@ def btn_override_reset_cache() -> None:
 _CTA = __import__("re").compile(r"tasdiq|bekor|pauza|e.lon qilish|g.olib|o.chir|yakunla|to.xtat|ha,|shubha", __import__("re").I)
 
 
+_DANGER = __import__("re").compile(r"o.chir|bekor|ban|chiqar|cheklash|mute|pauza|to.xtat|yakunla|tozala|rad etish|delete|\u274c|\U0001f5d1|\U0001f6ab|\U0001f507|\u26d4", __import__("re").I)
+_SUCCESS = __import__("re").compile(r"tasdiq|saqla|\bha\b|qo.sh|yarat|yubor|ruxsat|tekshir|e.lon|g.olib|boshla|yoq|yangi|\u2705|\u2795|\U0001f4be|\U0001f680|\U0001f389", __import__("re").I)
+
+
 def _calm(text: str, style):
-    """Rang faqat muhim amal tugmalarida (tasdiqlash, bekor qilish, pauza, g'olib...) qoladi; qolganlari oddiy."""
-    return style if style and _CTA.search(text) else None
+    """Har bir tugmada rang bo'ladi: berilgan rang bo'lsa o'sha; bo'lmasa matnga qarab
+    xavfli amal qizil, tasdiqlash yashil, qolganlari ko'k."""
+    if style:
+        return style
+    if _DANGER.search(text):
+        return "danger"
+    if _SUCCESS.search(text):
+        return "success"
+    return "primary"
 
 
 def _ov(text: str, style, inline: bool):
@@ -251,11 +272,8 @@ def _home_label() -> str:
 
 
 def automsg_allowed(uid: int) -> bool:
-    try:
-        import auto_message_db
-        return auto_message_db.is_allowed(uid)
-    except Exception:
-        return is_super(uid)
+    """AVTO XABAR hammaga ochiq: har kim o'z akkauntini ulab yuborishi mumkin."""
+    return True
 
 
 def home_row():
