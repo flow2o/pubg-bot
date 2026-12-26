@@ -207,6 +207,16 @@ async def on_admin_command(message: Message, command: CommandObject, bot: Bot):
     if not await _can_manage(bot, chat.id, actor.id):
         return   # oddiy a'zoga javob bermaymiz
 
+    # /unmute faqat cheklangan a'zolar ro'yxati bilan (Telegram @ ro'yxati hamma a'zolarni ko'rsatadi)
+    if cmd == "unmute" and not command.args and message.reply_to_message is None:
+        muted = gdb.list_mutes(chat.id, time.time())
+        if not muted:
+            await message.answer("Hozir yozishi cheklangan a'zo yo'q.")
+            return
+        rows = [[(f"🔈 {m['name'] or m['user_id']}", f"gg:um:{chat.id}:{m['user_id']}")] for m in muted]
+        await message.answer("Yozish ruxsatini qaytarish uchun a'zoni tanlang:", reply_markup=_kb(rows))
+        return
+
     target, rest = _target(message, command.args)
     if target is None:
         await message.answer(_USAGE)
@@ -238,7 +248,7 @@ async def on_admin_command(message: Message, command: CommandObject, bot: Bot):
                     return
                 secs = guard.cfg_int(chat.id, "mute_min") * 60 if cmd == "mute" else 0
             if cmd == "mute":
-                await guard.restrict(bot, chat.id, uid, secs)
+                await guard.restrict(bot, chat.id, uid, secs, name=name)
                 text = f"🔇 {target_m} {guard.fmt_duration(secs)} yozishdan cheklandi.\nAdmin: {actor_m}"
             else:
                 await guard.ban(bot, chat.id, uid, secs)
@@ -318,6 +328,24 @@ async def on_sub_command(message: Message, command: CommandObject, bot: Bot):
     gdb.log(cid, "cmd_obuna", actor.id, info["title"])
     await message.answer(f"✅ «{escape(info['title'])}» majburiy obunaga qo'shildi. Guruhda yozish uchun shu kanalga "
                          "a'zo bo'lish shart. (O'chirish: /obunaolib)")
+
+
+@group_router.callback_query(F.data.startswith("gg:um:"))
+async def on_unmute_pick(cb: CallbackQuery, bot: Bot):
+    _, _, cid, uid = cb.data.split(":")
+    cid, uid = int(cid), int(uid)
+    if not await _can_manage(bot, cid, cb.from_user.id):
+        await cb.answer("Bu tugma faqat adminlar uchun.", show_alert=True)
+        return
+    try:
+        await guard.unrestrict(bot, cid, uid)
+    except TelegramAPIError:
+        await cb.answer("Amal bajarilmadi. Botda huquq yetarli emasmi?", show_alert=True)
+        return
+    await cb.answer("Bajarildi")
+    await _safe_edit(cb, f"🔈 <a href=\"tg://user?id={uid}\">foydalanuvchi</a> ga yozish ruxsati qaytarildi.\n"
+                         f"Admin: {guard.mention(cb.from_user.id, cb.from_user.full_name)}")
+    gdb.log(cid, "cmd_unmute", uid, f"by {cb.from_user.id}")
 
 
 @group_router.callback_query(F.data.startswith("gg:mt:"))

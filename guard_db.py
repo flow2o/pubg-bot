@@ -68,6 +68,13 @@ CREATE TABLE IF NOT EXISTS gg_log(
     ts REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS gg_log_chat_ts ON gg_log(chat_id, ts);
+CREATE TABLE IF NOT EXISTS gg_mutes(
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    until REAL NOT NULL DEFAULT 0,   -- 0 = abadiy
+    PRIMARY KEY(chat_id, user_id)
+);
 """
 
 
@@ -268,4 +275,29 @@ def count_log(chat_id: int, action: str, since: float = 0.0) -> int:
 def recent_log(chat_id: int, limit: int = 5):
     return db.conn.execute(
         "SELECT * FROM gg_log WHERE chat_id=? ORDER BY ts DESC LIMIT ?", (chat_id, limit)
+    ).fetchall()
+
+
+# ---------- cheklangan a'zolar (mute) ro'yxati: /unmute tugmalari uchun ----------
+
+def add_mute(chat_id: int, user_id: int, name: str, until: float) -> None:
+    db.conn.execute(
+        "INSERT INTO gg_mutes(chat_id, user_id, name, until) VALUES(?,?,?,?) "
+        "ON CONFLICT(chat_id, user_id) DO UPDATE SET name=excluded.name, until=excluded.until",
+        (chat_id, user_id, name or "", until or 0),
+    )
+    db.conn.commit()
+
+
+def del_mute(chat_id: int, user_id: int) -> None:
+    db.conn.execute("DELETE FROM gg_mutes WHERE chat_id=? AND user_id=?", (chat_id, user_id))
+    db.conn.commit()
+
+
+def list_mutes(chat_id: int, now: float, limit: int = 20):
+    """Hali cheklangan (muddati tugamagan) a'zolar. Muddati tugaganlar o'chiriladi."""
+    db.conn.execute("DELETE FROM gg_mutes WHERE chat_id=? AND until>0 AND until<=?", (chat_id, now))
+    db.conn.commit()
+    return db.conn.execute(
+        "SELECT * FROM gg_mutes WHERE chat_id=? ORDER BY name, user_id LIMIT ?", (chat_id, limit)
     ).fetchall()

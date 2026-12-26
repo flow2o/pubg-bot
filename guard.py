@@ -212,12 +212,14 @@ def missing_rights(rights: dict) -> list[str]:
 
 # ---------- jazo va moderatsiya amallari ----------
 
-async def restrict(bot: Bot, chat_id: int, uid: int, secs: int = 0) -> None:
+async def restrict(bot: Bot, chat_id: int, uid: int, secs: int = 0, name: str = "") -> None:
     await bot.restrict_chat_member(chat_id, uid, permissions=MUTED, until_date=until_ts(secs))
+    gdb.add_mute(chat_id, uid, name, time.time() + secs if secs else 0)
 
 
 async def unrestrict(bot: Bot, chat_id: int, uid: int) -> None:
     await bot.restrict_chat_member(chat_id, uid, permissions=FULL)
+    gdb.del_mute(chat_id, uid)
 
 
 async def ban(bot: Bot, chat_id: int, uid: int, secs: int = 0) -> None:
@@ -634,6 +636,9 @@ async def run_due(bot: Bot, now: float | None = None) -> None:
 
 async def loop(bot: Bot) -> None:
     """Har 10 soniyada: o'chirish navbati va muddati tugagan tekshiruvlar."""
+    # Bot yangilanganda (eski admin menyusi bo'lishi mumkin) barcha ma'lum guruhlarda admin buyruqlarini qayta o'rnatamiz
+    for row in gdb.list_chats():
+        await set_admin_commands(bot, row["chat_id"])
     while True:
         try:
             await run_due(bot)

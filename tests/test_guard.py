@@ -80,7 +80,7 @@ class FakeBot:
 @pytest.fixture(autouse=True)
 def clean():
     with gdb.db.conn:
-        for t in ("gg_settings", "gg_pending", "gg_jobs", "gg_warns", "gg_trusted", "gg_required", "gg_log"):
+        for t in ("gg_settings", "gg_pending", "gg_jobs", "gg_warns", "gg_trusted", "gg_required", "gg_log", "gg_mutes"):
             gdb.db.conn.execute(f"DELETE FROM {t}")
     gdb.db.conn.commit()
     guard._flood.clear()
@@ -702,3 +702,15 @@ def test_obuna_command_refused_for_non_admin(answers):
     cmd_msg = _tg_msg(9600, "/obuna @x", name="Oddiy", mid=802)
     run(guard_ui.on_sub_command(cmd_msg, CommandObject(prefix="/", command="obuna", args="@x"), bot))
     assert answers == [] and gdb.list_required(CHAT) == []
+
+
+def test_mute_list_only_active_and_removed_on_unmute():
+    import time as _t
+    now = _t.time()
+    gdb.add_mute(CHAT, 701, "Ali", now + 3600)     # faol
+    gdb.add_mute(CHAT, 702, "Vali", now - 10)       # muddati tugagan
+    gdb.add_mute(CHAT, 703, "Abadiy", 0)            # abadiy
+    ids = {r["user_id"] for r in gdb.list_mutes(CHAT, now)}
+    assert ids == {701, 703}
+    gdb.del_mute(CHAT, 701)
+    assert {r["user_id"] for r in gdb.list_mutes(CHAT, now)} == {703}
