@@ -299,27 +299,13 @@ def test_join_request_auto_approve_without_captcha():
     assert gdb.get_pending("j", CHAT, 90)["status"] == "approved"
 
 
-def test_join_request_with_captcha_waits_for_pass():
+def test_join_request_approved_without_captcha():
+    # V8: CAPTCHA butunlay olib tashlangan — eski saqlangan jr_captcha=1 ham e'tiborga olinmaydi
     bot = FakeBot()
     guard.set_cfg(CHAT, "jr_on", "1")
     guard.set_cfg(CHAT, "jr_captcha", "1")
     res = run(guard.on_join_request(bot, CHAT, "Test", 91, "Vali", 91))
-    assert res == "captcha" and "approve" not in bot.names()
-    assert "send" in bot.names()           # DM captcha
-    run(guard.captcha_passed(bot, "j", CHAT, 91, "Vali"))
-    assert "approve" in bot.names()
-
-
-def test_join_request_dm_blocked_never_approved():
-    bot = FakeBot()
-    bot.dm_fail.add(92)
-    guard.set_cfg(CHAT, "jr_on", "1")
-    guard.set_cfg(CHAT, "jr_captcha", "1")
-    res = run(guard.on_join_request(bot, CHAT, "Test", 92, "Ali", 92))
-    assert res == "blocked" and "approve" not in bot.names()
-    # qo'lda "kutayotganlarni qabul qilish" ham captcha o'tmagan bunday so'rovni o'tkazmasligi kerak
-    assert run(guard.approve_waiting(bot, CHAT)) == 0
-    assert "approve" not in bot.names()
+    assert res == "approved" and "approve" in bot.names()
 
 
 def test_join_request_needs_bot_invite_right():

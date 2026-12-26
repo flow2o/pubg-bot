@@ -523,22 +523,7 @@ async def on_join_request(bot: Bot, chat_id: int, chat_title: str, uid: int, nam
     rights = await bot_rights(bot, chat_id)
     if not rights.get("invite"):
         return "no_rights"
-    if cfg_on(chat_id, "jr_captcha"):
-        cp_type = cfg(chat_id, "cp_type")
-        question, answer, options = ("", "ok", None)
-        if cp_type == "math":
-            question, answer, options = make_math()
-        try:
-            await bot.send_message(dm_chat_id, captcha_text(uid, name, chat_id, question),
-                                   reply_markup=captcha_markup("j", chat_id, uid, options, cp_type))
-        except TelegramAPIError:
-            # Foydalanuvchi botga /start bermagan: CAPTCHA yetib bormaydi. Tasdiqlanmaydi, muddat tugasa rad etiladi.
-            gdb.put_pending("j", chat_id, uid, status="pending", answer="blocked", dm_chat_id=dm_chat_id,
-                            expires_at=now + JOIN_TTL, created=now)
-            return "blocked"
-        gdb.put_pending("j", chat_id, uid, status="pending", answer=answer, dm_chat_id=dm_chat_id,
-                        expires_at=now + cfg_int(chat_id, "cp_time"), created=now)
-        return "captcha"
+    # CAPTCHA butunlay olib tashlandi: so'rov darhol qabul qilinadi
     await _approve_join(bot, chat_id, uid, dm_chat_id)
     return "approved"
 
@@ -698,11 +683,22 @@ def rights_warning(rights: dict) -> str:
     return "\n\n⚠️ Hali berilmagan huquqlar: " + ", ".join(miss) + ". Bularsiz ba'zi funksiyalar ishlamaydi."
 
 
+# Guruh «/» menyusida faqat shular ko'rinadi; qolgan buyruqlar (ban, kick, trust...) ishlaydi,
+# ro'yxati esa GROUP MANAGE → «Buyruqlar» bo'limida turadi.
+MENU_COMMANDS = [
+    ("newphoto", "Guruhga yangi rasm qo'yish"),
+    ("mute", "Javob berilgan odamni yozishdan cheklash"),
+    ("unmute", "Cheklovni olib tashlash"),
+    ("ban", "Guruhdan chiqarish"),
+    ("warn", "Ogohlantirish berish"),
+]
+
+
 async def set_admin_commands(bot: Bot, chat_id: int) -> None:
     from aiogram.types import BotCommand, BotCommandScopeChatAdministrators
     try:
         await bot.set_my_commands(
-            [BotCommand(command=c, description=d[:250]) for c, d in ADMIN_COMMANDS],
+            [BotCommand(command=c, description=d[:250]) for c, d in MENU_COMMANDS],
             scope=BotCommandScopeChatAdministrators(chat_id=chat_id),
         )
     except TelegramAPIError as e:

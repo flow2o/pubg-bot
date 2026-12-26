@@ -91,7 +91,7 @@ def new_features_view():
     text = (
         "<b>🆕 Yangi funksiyalar (v5 dan keyin)</b>\n\n"
         "🛡 <b>Guruh moderatsiyasi</b> — /guruh orqali sozlanadi: anti-spam, majburiy obuna, "
-        "captcha, qo'shilish so'rovlari, xush kelibsiz xabari. Admin buyruqlari: /mute, /unmute, "
+        "qo'shilish so'rovlari, xush kelibsiz xabari. Admin buyruqlari: /mute, /unmute, "
         "/ban, /kick, /warn, /trust.\n"
         "🧹 <b>CHATCLEANER</b> — guruhdagi servis xabarlar va ortiqcha xabarlarni tozalash statistikasi.\n"
         "🎰 <b>Slot teg</b> — HOST slotlarida teg va ulanish ma'lumoti.\n"

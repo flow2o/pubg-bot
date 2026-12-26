@@ -23,7 +23,6 @@ TEXT = (
     "<b>Funksiyalar:</b>\n"
     "🔗 <b>Spam havolalar</b> — ruxsat etilmagan havola va reklamalarni o'chirish (ruxsat etilgan domenlar sozlanadi).\n"
     "🔒 <b>Majburiy obuna</b> — a'zolarni kanalga obuna bo'lmaguncha yozishdan cheklash (/obuna @kanal).\n"
-    "🤖 <b>Captcha</b> — yangi a'zoni oddiy savol bilan tekshirish.\n"
     "📥 <b>Qo'shilish so'rovlari</b> — so'rovlarni tekshirib qabul qilish.\n"
     "👋 <b>Xush kelibsiz</b> — yangi a'zoga avtomatik salom.\n"
     "🧹 <b>Tozalash</b> — kirdi/chiqdi va guruh rasmi o'zgarishi xabarlarini o'chirish.\n"
@@ -54,6 +53,7 @@ async def open_group_manage(message: Message, bot: Bot):
         rows.append([ibtn("🛡 Admin qilish", "success", url=url)])
     else:
         rows.append([ibtn("🛡 Admin qilish", "success", callback_data="gm:nourl")])
+    rows.append([ibtn("📋 Buyruqlar ro'yxati", "primary", callback_data="gm:cmds")])
     rows.append(home_row())
     await message.answer(TEXT, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
@@ -61,3 +61,15 @@ async def open_group_manage(message: Message, bot: Bot):
 @router.callback_query(F.data == "gm:nourl")
 async def nourl(cb: CallbackQuery):
     await cb.answer("Hozir havola yaratib bo'lmadi. Bir ozdan keyin qayta urinib ko'ring.", show_alert=True)
+
+
+@router.callback_query(F.data == "gm:cmds")
+async def show_commands(cb: CallbackQuery):
+    import guard
+    from html import escape
+    lines = "\n".join(f"/{c} — {escape(d)}" for c, d in guard.ADMIN_COMMANDS)
+    await cb.answer()
+    await cb.message.answer(
+        "<b>📋 Guruh buyruqlari (faqat guruh adminlari)</b>\n\n" + lines +
+        "\n\nBuyruqni odamning xabariga reply qilib yozing, masalan /mute 2h.",
+        parse_mode="HTML")

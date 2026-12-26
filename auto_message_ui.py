@@ -138,7 +138,7 @@ async def send_preview(bot: Bot, chat_id: int, job) -> None:
 def _no_account(expired: bool = False):
     head = "<b>Sessiya eskirgan</b>" if expired else "<b>Akkaunt ulanmagan</b>"
     return (head + "\n\nAVTO XABAR sizning Telegram akkauntingiz orqali yuboradi. Avval akkauntni ulang.",
-            KB([[B("🔑 Akkaunt ulash", "ub:connect", "success")]], back="am:menu"))
+            KB([[B("🔑 Akkaunt ulash", "ub:connect", "danger")]], back="am:menu"))
 
 
 def _ts_hm(ts: int) -> str:
@@ -179,7 +179,7 @@ def v_account(uid: int):
         rows.append([B("🔄 Tekshirish", "am:acck"), B("🔁 Almashtirish", "am:accsw")])
         rows.append([B("⏏️ Uzish", "am:accoff", "danger")])
     else:
-        rows.append([B("🔑 Akkaunt ulash", "ub:connect", "success")])
+        rows.append([B("🔑 Akkaunt ulash", "ub:connect", "danger")])
     return "\n".join(lines), KB(rows, back="am:menu")
 
 
@@ -201,7 +201,7 @@ def v_menu(uid: int):
     )
     rows = [
         [B("➕ Yangi xabar", "am:new", "success"), B("📋 Vazifalar", "am:jobs:0", "primary")],
-        [B("👤 Akkaunt", "am:acc"), B("👥 Guruhlar", "am:grps:0")],
+        [B("👤 Akkaunt", "am:acc", "danger"), B("👥 Guruhlar", "am:grps:0")],
     ]
     if active:
         rows.append([B("🚨 FAVQULODDA PAUZA", "am:panic", "danger")])

@@ -32,12 +32,10 @@ PUBLIC = [("start", "Boshlash"), ("menu", "Asosiy menyu"), ("back", "Orqaga"), (
 HOST = [("turnirlar", "Mening turnirlarim"), ("natija", "Oxirgi turnir: Overall"), ("fraggers", "Oxirgi turnir: Top 5 fragger"),
         ("match", "Matchni qayta hisoblash"), ("screenshot", "Screenshot orqali rez va fraggers"),
         ("weekday", "Week / Day o'rnatish"), ("vaqt", "Post vaqti")]
-ADMIN = [("stats", "Statistika"), ("broadcast", "Xabar yuborish"), ("ban", "Bloklash"), ("unban", "Blokdan chiqarish"),
-         ("pro", "PRO ruxsatlari"), ("logs", "Xatolar tarixi"), ("ping", "Bot tezligi"), ("tugma", "Tugmalarni tahrirlash"),
-         ("backup", "Zaxira nusxa"), ("version", "Versiya"), ("hosts", "Hostlar ro'yxati"), ("addhost", "Host qo'shish"),
-         ("delhost", "Host o'chirish"), ("addadmin", "Admin qo'shish"), ("deladmin", "Admin o'chirish"),
-         ("settext", "Matnni o'zgartirish"), ("avto", "AVTO XABAR"), ("ai", "AI o'qishni yoqish/o'chirish"),
-         ("chatcleaner", "CHATCLEANER statistikasi")]
+# Asosiy «/» menyuda faqat 6 ta admin buyrug'i; qolganlari (host/admin boshqaruvi, tugma, versiya...)
+# admin paneldagi tugmalar orqali ishlaydi. Buyruqlar o'zi ham ishlayveradi.
+ADMIN = [("stats", "Statistika"), ("broadcast", "Xabar yuborish"), ("ban", "Bloklash"),
+         ("pro", "PRO ruxsatlari"), ("logs", "Xatolar tarixi"), ("backup", "Zaxira nusxa")]
 
 
 def _cmds(rows):

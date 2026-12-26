@@ -193,12 +193,8 @@ async def on_new_members(message: Message, bot: Bot):
     for u in message.new_chat_members:
         if u.is_bot:
             continue
-        if _verified_recently(chat.id, u.id):   # qo'shilish so'rovi CAPTCHA'dan o'tgan — qayta so'ralmaydi
-            await guard.send_welcome(bot, chat.id, u.id, u.full_name)
-        elif guard.cfg_on(chat.id, "cp_on"):
-            await guard.start_group_captcha(bot, chat.id, u, chat.title or "")
-        else:
-            await guard.send_welcome(bot, chat.id, u.id, u.full_name)
+        # CAPTCHA butunlay olib tashlandi: yangi a'zo darhol xush kelibsiz xabarini oladi
+        await guard.send_welcome(bot, chat.id, u.id, u.full_name)
 
 
 @group_router.message(GROUP, F.left_chat_member)
@@ -602,7 +598,6 @@ async def _def_screen(cid: int) -> tuple[str, InlineKeyboardMarkup]:
         [(f"📢 Majburiy obuna: {_onoff(guard.cfg_on(cid, 'sub_on'))}", f"gg:ui:{cid}:sub")],
         [("🚫 Anti-spam", f"gg:ui:{cid}:ap")],
         [("📝 Qo'shilish so'rovlari", f"gg:ui:{cid}:jr")],
-        [("🤖 CAPTCHA", f"gg:ui:{cid}:cp")],
         [("👋 Xush kelibsiz", f"gg:ui:{cid}:wc")],
         [("⬅️ Orqaga", f"gg:ui:{cid}:home")],
     ])
@@ -653,7 +648,6 @@ async def _jr_screen(cid: int) -> tuple[str, InlineKeyboardMarkup]:
     return text, _kb([
         [(f"Avtomatik qabul: {_onoff(guard.cfg_on(cid, 'jr_on'))}", f"gg:ui:{cid}:tg:jr_on")],
         [(f"Kunlik limit: {lim or 'cheksiz'}", f"gg:ui:{cid}:cy:jr_limit")],
-        [(f"CAPTCHA bilan: {_onoff(guard.cfg_on(cid, 'jr_captcha'))}", f"gg:ui:{cid}:tg:jr_captcha")],
         [("✅ Kutayotganlarni qabul qilish", f"gg:ui:{cid}:jrall")],
         [("⬅️ Orqaga", f"gg:ui:{cid}:def")],
     ])
