@@ -666,6 +666,7 @@ ADMIN_COMMANDS = [
     ("trust", "Ishonchli a'zo qilish (himoyadan ozod)"),
     ("untrust", "Ishonchlilikni olib tashlash"),
     ("buyruqlar", "Buyruqlar ro'yxati"),
+    ("newphoto", "Guruhga yangi rasm qo'yish"),
 ]
 
 

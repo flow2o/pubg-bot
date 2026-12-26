@@ -54,7 +54,8 @@ def test_automsg_added_to_start_of_old_saved_layout():
     old = [["host"], ["scrims"], ["profile"]]
     botcfg.set_raw("menu_layout", json.dumps(old), None, record=False)
     botcfg.set_raw("cfg:automsg_added", None, None, record=False)
-    assert botcfg.layout()[0] == ["automsg"] and botcfg.layout()[1:] == old
+    lay = botcfg.layout()
+    assert lay[0] == ["automsg"] and [r for r in lay[1:] if r != ["groupmgr"]] == old
     botcfg.set_layout([list(r) for r in botcfg.DEFAULT_LAYOUT])
     assert botcfg.layout() == [list(r) for r in botcfg.DEFAULT_LAYOUT]
 

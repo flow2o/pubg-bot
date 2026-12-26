@@ -22,6 +22,7 @@ ACTIONS = {
     "profile": "Profil",
     "referral": "Referal",
     "giveaway": "Giveaway",
+    "groupmgr": "Guruh boshqaruvi (GROUP MANAGE)",
     "pro": "PRO bo'limi",
     "help": "Yordam",
     "automsg": "AVTO XABAR (admin)",
@@ -34,6 +35,7 @@ BUTTONS = {
     "profile": ("PROFIL", "profile"),
     "referral": ("REFERAL", "referral"),
     "giveaway": ("GIVEAWAY", "giveaway"),
+    "groupmgr": ("GROUP MANAGE", "groupmgr"),
     "pro": ("PRO", "pro"),
     "help": ("YORDAM", "help"),
     "automsg": ("AVTO XABAR", "automsg"),
@@ -44,7 +46,7 @@ LEGACY_LABELS = {
     "referral": ["👥 REFERAL"], "giveaway": ["🎁 GIVEAWAY"], "pro": ["💎 PRO"], "help": ["📞 YORDAM"],
     "automsg": ["📢 AVTO XABAR"],
 }
-DEFAULT_LAYOUT = [["automsg"], ["host"], ["scrims"], ["profile", "giveaway"], ["referral", "help"]]
+DEFAULT_LAYOUT = [["automsg"], ["host"], ["scrims"], ["profile", "groupmgr", "giveaway"], ["referral", "help"]]
 BTN_HOME_DEFAULT = "🏠 Asosiy menyu"
 
 # kalit -> (admin uchun nomi, standart matn). {name} kabi o'rinbosarlar faqat ko'rsatilgan joyda ishlaydi.
@@ -266,6 +268,17 @@ def layout() -> list[list[str]]:
         raw = [["automsg"]] + [list(r) for r in raw]   # yangi bo'lim eski (saqlangan) menyuning BOSHIGA qo'shiladi
         set_raw("menu_layout", json.dumps(raw), None, record=False)
         set_raw("cfg:automsg_added", "1", None, record=False)
+    if not get("cfg:groupmgr_added"):
+        # GROUP MANAGE: eski saqlangan menyuda GIVEAWAY oldiga qo'shiladi (yo'q bo'lsa yangi qator)
+        if not any("groupmgr" in r for r in raw):
+            for r in raw:
+                if "giveaway" in r:
+                    r.insert(r.index("giveaway"), "groupmgr")
+                    break
+            else:
+                raw.append(["groupmgr"])
+        set_raw("menu_layout", json.dumps(raw), None, record=False)
+        set_raw("cfg:groupmgr_added", "1", None, record=False)
     if not get("cfg:pro_unlisted_v1"):
         # PRO tugmasi «tez orada» deb turardi, haqiqiy funksiya (screenshot rez) esa FOR HOST ichida: asosiy menyudan olinadi
         raw = [[k for k in r if k != "pro"] for r in raw]

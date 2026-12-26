@@ -148,7 +148,7 @@ def test_newphoto_admins_only_and_cooldown():
     b = FakeBot(member_status="administrator")
     assert "✅" in asyncio.run(cc.new_photo(b, _cmd(5)))
     assert b.set_photo_calls == 1
-    assert "kuting" in asyncio.run(cc.new_photo(b, _cmd(5)))          # ketma-ket spam yo'q
+    assert asyncio.run(cc.new_photo(b, _cmd(5))) is None               # ketma-ket spam: javob yozilmaydi
     cc._LAST_NP.clear()
     b = FakeBot(member_status="administrator", can_change=False)
     assert "huquqini bering" in asyncio.run(cc.new_photo(b, _cmd(5)))

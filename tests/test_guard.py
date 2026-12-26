@@ -451,18 +451,18 @@ def test_mute_without_duration_shows_buttons(answers, monkeypatch):
     captured = {}
 
     async def fake_send(chat_id, text, reply_markup=None, **kw):
-        captured["to"] = chat_id           # tugmalar adminning lichkasiga boradi
+        captured["to"] = chat_id           # V8: tugmalar guruhda chiqadi
         captured["markup"] = reply_markup
         return SimpleNamespace(message_id=1)
 
-    bot.send_message = fake_send
+    bot.send_message = fake_send        # V8: tanlash oynasi o'sha guruhda chiqadi (lichkaga emas)
     run(guard_ui.on_admin_command(cmd_msg, CommandObject(prefix="/", command="mute", args=None), bot))
     assert bot.names() == []            # hali cheklanmaydi: avval muddat tanlanadi
-    assert captured["to"] == ACTOR
+    assert captured["to"] == CHAT
     data = [b.callback_data for row in captured["markup"].inline_keyboard for b in row]
     labels = [b.text for row in captured["markup"].inline_keyboard for b in row]
-    assert f"gg:mt:{CHAT}:{MEMBER}:7200" in data and f"gg:mt:{CHAT}:{MEMBER}:43200" in data
-    assert f"gg:mt:{CHAT}:{MEMBER}:0" not in data and "Abadiy" not in labels
+    assert f"gg:mt:{CHAT}:{MEMBER}:7200:9" in data and f"gg:mt:{CHAT}:{MEMBER}:43200:9" in data
+    assert f"gg:mt:{CHAT}:{MEMBER}:0:9" not in data and "Abadiy" not in labels
     assert labels == ["30 daqiqa", "1 soat", "2 soat", "12 soat", "24 soat"]
 
 

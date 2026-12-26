@@ -128,7 +128,8 @@ def is_on() -> bool:
 # ---------------------------------------------------------------------------------------------
 
 def _is_service(m) -> bool:
-    return bool(getattr(m, "new_chat_members", None) or getattr(m, "left_chat_member", None))
+    return bool(getattr(m, "new_chat_members", None) or getattr(m, "left_chat_member", None)
+                or getattr(m, "new_chat_photo", None) or getattr(m, "delete_chat_photo", None))
 
 
 async def clean_service(m: Message, bot_id: int | None = None) -> bool:
@@ -153,7 +154,7 @@ async def clean_service(m: Message, bot_id: int | None = None) -> bool:
         return True
     if getattr(m, "new_chat_members", None):
         bump(chat.id, "join", len(m.new_chat_members))
-    else:
+    elif getattr(m, "left_chat_member", None) is not None:
         bump(chat.id, "leave")
     return True
 
@@ -260,12 +261,12 @@ async def _may_change(bot: Bot, m: Message) -> bool:
 
 
 async def new_photo(bot: Bot, m: Message) -> str:
-    """/newphoto: qaytaradi foydalanuvchiga ko'rsatiladigan javob matni."""
+    """/newphoto: qaytaradi foydalanuvchiga ko'rsatiladigan javob matni (None: javob yozilmaydi)."""
     if not await _may_change(bot, m):
         return "Faqat guruh adminlari /newphoto ishlata oladi."
     now = time.time()
     if now - _LAST_NP.get(m.chat.id, 0) < 10:
-        return "Bir oz kuting va qayta urinib ko'ring."
+        return None                  # juda tez: javob yozmaymiz, buyruq xabari jim o'chiriladi
     _LAST_NP[m.chat.id] = now
     try:
         me = await bot.get_chat_member(m.chat.id, bot.id)
@@ -293,7 +294,10 @@ async def new_photo(bot: Bot, m: Message) -> str:
     return "✅ Yangi rasm qo'yildi."
 
 
-async def _answer_and_tidy(bot: Bot, m: Message, text: str) -> None:
+async def _answer_and_tidy(bot: Bot, m: Message, text: str | None) -> None:
+    if text is None:
+        await _quiet_delete(m)
+        return
     try:
         reply = await bot.send_message(m.chat.id, text)
     except Exception:

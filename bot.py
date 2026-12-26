@@ -60,6 +60,7 @@ import guard
 import guard_db
 import chatcleaner
 import chatcleaner_ui
+import groupmgr_ui
 import guard_ui     # guruh boshqaruvi va himoya (moduller 2,4,5,7,8,9) — /guruh paneli
 import userbot
 from storage import SqliteStorage
@@ -680,6 +681,7 @@ async def main():
     dp.include_router(guard_ui.private_router)  # /guruh sozlama paneli (faqat adminlar)
     dp.include_router(chatcleaner.router)       # /newphoto, bot admin bo'lganda rasm
     dp.include_router(chatcleaner_ui.router)    # admin: CHATCLEANER statistikasi
+    dp.include_router(groupmgr_ui.router)       # GROUP MANAGE: hamma uchun tushuntirish + «Admin qilish»
     dp.include_router(sub.router)
     dp.include_router(reg_ui.router)       # telefon raqami (Contact)
     dp.include_router(auto_message_ui.router)       # AVTO XABAR (faqat ruxsatli adminlar)
