@@ -134,6 +134,8 @@ class SubscriptionMiddleware(BaseMiddleware):
         chat = getattr(event, "chat", None) or getattr(getattr(event, "message", None), "chat", None)
         if user is None or user.is_bot or (chat is not None and chat.type != "private"):
             return await handler(event, data)
+        if getattr(event, "successful_payment", None) is not None or getattr(event, "invoice_payload", None) is not None:   # to'lov: to'xtatilmaydi
+            return await handler(event, data)
         if is_admin(user.id) or not db.list_required():
             return await handler(event, data)
         if isinstance(event, CallbackQuery) and event.data == "sub:check":

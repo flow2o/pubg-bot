@@ -47,6 +47,7 @@ def panel_view():
         [("🛡 Adminlar va huquqlar", "nx:perm", "primary"), ("💾 Database va backup", "nx:db", "primary")],
         [("🧾 Audit log", "nx:audit:0", "primary"), ("🌐 Scrims & Free Agents", "nx:asc", "primary")],
         [("🆕 Yangi funksiyalar (v5 dan keyin)", "nx:new", "success")],
+        [("📱 Telegram xizmatlari", "tgs:admin", "primary")],
         [("📢 AVTO XABAR", "am:menu", "success"),
          ("📸 Screenshot rez: " + ("✅ ochiq" if pro_on else "⛔ yopiq"), "nx:proopen", "primary")],
         [("🤖 AI o'qish: " + ("yoqilgan" if ai_on else "o'chiq"), "nx:aivis", "primary"),

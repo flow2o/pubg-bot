@@ -363,9 +363,46 @@ def m2_unify_bans(conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM texts WHERE key='banned_users'")
 
 
+def m3_tgsvc(conn: sqlite3.Connection) -> None:
+    """Telegram xizmatlari: buyurtmalar va sozlamalar (narx, yoqish/o'chirish). Faqat yangi jadvallar."""
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS tgsvc_orders(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            buyer_id INTEGER NOT NULL,
+            recipient_id INTEGER NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'premium',
+            months INTEGER NOT NULL,
+            price_stars INTEGER NOT NULL,
+            cost_stars INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            charge_id TEXT UNIQUE,
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS tgsvc_orders_buyer ON tgsvc_orders(buyer_id)")
+    conn.execute("CREATE TABLE IF NOT EXISTS tgsvc_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+
+
+def m4_tgsvc_wallet(conn: sqlite3.Connection) -> None:
+    """Telegram xizmatlari: ichki balans (Stars bilan to'ldiriladi, xizmatlar shu balansdan yechiladi)."""
+    conn.execute("CREATE TABLE IF NOT EXISTS tgsvc_wallet(user_id INTEGER PRIMARY KEY, "
+                 "balance INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)")
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS tgsvc_ledger(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            delta INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            ref TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS tgsvc_ledger_user ON tgsvc_ledger(user_id)")
+
+
 MIGRATIONS = [
     (1, "community_core", m1_community_core),
     (2, "unify_bans", m2_unify_bans),
+    (3, "tgsvc", m3_tgsvc),
+    (4, "tgsvc_wallet", m4_tgsvc_wallet),
 ]
 
 

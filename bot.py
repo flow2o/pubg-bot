@@ -61,6 +61,7 @@ import guard_db
 import chatcleaner
 import chatcleaner_ui
 import groupmgr_ui
+import tgsvc_ui
 import guard_ui     # guruh boshqaruvi va himoya (moduller 2,4,5,7,8,9) — /guruh paneli
 import userbot
 from storage import SqliteStorage
@@ -132,6 +133,8 @@ class PauseMiddleware(BaseMiddleware):
         chat = getattr(event, "chat", None)
         if chat is not None and chat.type != "private":     # guruhlarda "ta'mirda" xabari yuborilmaydi
             return await handler(event, data)
+        if getattr(event, "invoice_payload", None) is not None or getattr(event, "successful_payment", None) is not None:
+            return await handler(event, data)                # to'lov oqimi: to'xtatilmaydi
         if user and db.get_text("paused", "0") == "1" and not is_admin(user.id):
             text = ("🛠 Bot vaqtincha ta'mirda. Muammo bo'lsa @sayfullayev2o ga yozing.")
             try:
@@ -593,7 +596,7 @@ async def cmd_version(message: Message):
     has_mw = "StaleCallbackMiddleware" in globals()
     await message.answer(
         f"aiogram {aiogram.__version__}\nPython {sys.version.split()[0]}\n"
-        f"Build: community-8 (chatcleaner, slot teg, guruh moderatsiyasi, giveaway qisqa post+deep-link, avto xabar akkaunt kartasi, SQLite lock, AI gate, stale-guard: {'bor' if has_mw else 'yo`q'})"
+        f"Build: community-9 (Telegram xizmatlari, chatcleaner, slot teg, guruh moderatsiyasi, giveaway qisqa post+deep-link, avto xabar akkaunt kartasi, SQLite lock, AI gate, stale-guard: {'bor' if has_mw else 'yo`q'})"
     )
 
 
@@ -686,6 +689,7 @@ async def main():
     dp.include_router(reg_ui.router)       # telefon raqami (Contact)
     dp.include_router(auto_message_ui.router)       # AVTO XABAR (faqat ruxsatli adminlar)
     dp.include_router(auto_message_ui.deny_router)
+    dp.include_router(tgsvc_ui.router)     # Telegram xizmatlari (Premium sotuvi, Stars to'lovi)
     dp.include_router(menu_ui.router)      # yangi asosiy menyu: FOR HOST, Profil, PRO, Yordam, Scrims
     dp.include_router(pro.router)  # rasm qabul qilish (PRO holatida) OCR dan oldin
     dp.include_router(cmds.router)  # /profil /cancel /turnirlar ... (rol bo'yicha)

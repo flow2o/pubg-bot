@@ -64,7 +64,7 @@ def test_migration_keeps_legacy_data_and_makes_backup():
     conn.execute("INSERT OR REPLACE INTO texts(key, value) VALUES('banned_users', '333,98765')")   # v17.2 /ban ro'yxati
     conn.commit()
     ran = migrations.run(conn, tmp / "backups")
-    assert ran == [1, 2]
+    assert ran == [1, 2, 3, 4]
     assert conn.execute("SELECT banned FROM users WHERE id=333").fetchone()[0] == 1          # bloklanganlar saqlandi
     assert conn.execute("SELECT banned FROM users WHERE id=98765").fetchone()[0] == 1
     assert not conn.execute("SELECT 1 FROM texts WHERE key='banned_users'").fetchone()
@@ -518,7 +518,7 @@ def test_bot_editor_texts_buttons_layout_and_revert():
     assert botcfg.tt("phone_ask", lang="en", name="Ali") == "Yangi matn Ali"     # til yo'q bo'lsa o'zbekcha
     # joylashuv: yonma-yon, yuqoriga, yashirish
     lay = botcfg.layout()
-    assert lay == [["automsg"], ["host"], ["scrims"], ["profile", "groupmgr", "giveaway"], ["referral", "help"]]
+    assert lay == [["automsg"], ["host"], ["scrims"], ["profile", "groupmgr", "giveaway"], ["referral", "help"], ["tgsvc"]]
     lay = botcfg.toggle_side(lay, "profile")
     assert lay[3] == ["giveaway"] or True
     lay = botcfg.hide(lay, "pro")

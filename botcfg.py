@@ -23,6 +23,7 @@ ACTIONS = {
     "referral": "Referal",
     "giveaway": "Giveaway",
     "groupmgr": "Guruh boshqaruvi (GROUP MANAGE)",
+    "tgsvc": "Telegram xizmatlari",
     "pro": "PRO bo'limi",
     "help": "Yordam",
     "automsg": "AVTO XABAR (admin)",
@@ -36,6 +37,7 @@ BUTTONS = {
     "referral": ("REFERAL", "referral"),
     "giveaway": ("GIVEAWAY", "giveaway"),
     "groupmgr": ("GROUP MANAGE", "groupmgr"),
+    "tgsvc": ("📱 Telegram xizmatlari", "tgsvc"),
     "pro": ("PRO", "pro"),
     "help": ("YORDAM", "help"),
     "automsg": ("AVTO XABAR", "automsg"),
@@ -46,7 +48,7 @@ LEGACY_LABELS = {
     "referral": ["👥 REFERAL"], "giveaway": ["🎁 GIVEAWAY"], "pro": ["💎 PRO"], "help": ["📞 YORDAM"],
     "automsg": ["📢 AVTO XABAR"],
 }
-DEFAULT_LAYOUT = [["automsg"], ["host"], ["scrims"], ["profile", "groupmgr", "giveaway"], ["referral", "help"]]
+DEFAULT_LAYOUT = [["automsg"], ["host"], ["scrims"], ["profile", "groupmgr", "giveaway"], ["referral", "help"], ["tgsvc"]]
 BTN_HOME_DEFAULT = "🏠 Asosiy menyu"
 
 # kalit -> (admin uchun nomi, standart matn). {name} kabi o'rinbosarlar faqat ko'rsatilgan joyda ishlaydi.
@@ -279,6 +281,12 @@ def layout() -> list[list[str]]:
                 raw.append(["groupmgr"])
         set_raw("menu_layout", json.dumps(raw), None, record=False)
         set_raw("cfg:groupmgr_added", "1", None, record=False)
+    if not get("cfg:tgsvc_added"):
+        # Telegram xizmatlari: asosiy menyuga yangi qator sifatida qo'shiladi
+        if not any("tgsvc" in r for r in raw):
+            raw.append(["tgsvc"])
+        set_raw("menu_layout", json.dumps(raw), None, record=False)
+        set_raw("cfg:tgsvc_added", "1", None, record=False)
     if not get("cfg:pro_unlisted_v1"):
         # PRO tugmasi «tez orada» deb turardi, haqiqiy funksiya (screenshot rez) esa FOR HOST ichida: asosiy menyudan olinadi
         raw = [[k for k in r if k != "pro"] for r in raw]

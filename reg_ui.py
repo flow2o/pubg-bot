@@ -40,6 +40,8 @@ class RegistrationMiddleware(BaseMiddleware):
         chat = getattr(event, "chat", None) or getattr(getattr(event, "message", None), "chat", None)
         if user is None or user.is_bot or (chat is not None and chat.type != "private") or is_admin(user.id):
             return await handler(event, data)
+        if getattr(event, "successful_payment", None) is not None or getattr(event, "invoice_payload", None) is not None:   # to'lov: to'xtatilmaydi
+            return await handler(event, data)
         lang = i18n.lang_of(user.id)
         row = reg.user_row(user.id)
         if row and row["banned"]:
