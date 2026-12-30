@@ -8,3 +8,4 @@ numpy>=1.26
 opencv-python-headless>=4.9
 rapidfuzz>=3.6
 yt-dlp>=2024.10.0  # video/musiqa yuklash (dl.py); platforma o'zgarsa yangilang
+cryptg>=0.4  # Telethon katta fayllarni tezroq yuklashi uchun

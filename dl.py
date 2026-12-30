@@ -1,8 +1,8 @@
 """Video va musiqa yuklash: YouTube, Instagram, TikTok linklari.
 
 - Faqat ochiq (public) linklar.
-- Video: 720p gacha, Telegram bot yuboradigan hajm chegarasidan (DL_MAX_MB, standart 50 MB) oshmasa.
-  Katta bo'lsa 480p ga tushadi.
+- Video: 720p gacha. Oddiy bot 50 MB gacha yuboradi (DL_MAX_MB).
+  Katta fayl (DL_BIG_MAX_MB, standart 2000 MB) admin akkaunti orqali yuklanadi, keyin bot nusxalaydi.
 - Musiqa: videodagi audio MP3 ga aylantiriladi (ffmpeg kerak).
 - Fayllar yuborilgandan keyin darhol o'chiriladi, hech narsa saqlanmaydi.
 - Yuklash bloklovchi (sync) bo'lgani uchun UI qatlami uni asyncio.to_thread orqali chaqiradi.
@@ -19,14 +19,19 @@ import time
 log = logging.getLogger("dl")
 
 ENABLED = os.getenv("DL_ENABLED", "1") != "0"
-# Telegram bot API orqali yuboriladigan fayl chegarasi (standart 50 MB).
+# Bot API orqali yuboriladigan fayl chegarasi (standart 50 MB).
 MAX_MB = int(os.getenv("DL_MAX_MB", "50") or 50)
 MAX_BYTES = MAX_MB * 1024 * 1024
+# Akkaunt (MTProto) orqali yuboriladigan katta fayl chegarasi (2 GB, Premium bo'lsa 4 GB).
+BIG_MAX_MB = int(os.getenv("DL_BIG_MAX_MB", "2000") or 2000)
+BIG_MAX_BYTES = BIG_MAX_MB * 1024 * 1024
 KEY_TTL = 24 * 3600
 
 VIDEO_FORMATS = (
     "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[height<=720]",
     "bv*[height<=480]+ba/b[height<=480]",
+    # Instagram kabi saytlarda balandlik ma'lum bo'lmaydi: oxirgi chora, mavjud eng yaxshi format
+    "b/best",
 )
 
 _URL_RE = re.compile(
@@ -47,6 +52,30 @@ class DlError(Exception):
 
 class TooBig(DlError):
     pass
+
+
+class Progress:
+    """Yuklash holati. Yuklovchi oqimi yozadi, UI qatlami o'qiydi (jonli foiz uchun)."""
+
+    def __init__(self) -> None:
+        self.stage = "start"  # start | download | merge | upload | done
+        self.pct = 0.0
+        self.speed = 0.0  # bayt/soniya
+
+    def ydl_hook(self, d: dict) -> None:
+        status = d.get("status")
+        if status == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            done = d.get("downloaded_bytes") or 0
+            self.stage = "download"
+            self.pct = (done * 100.0 / total) if total else 0.0
+            self.speed = float(d.get("speed") or 0.0)
+        elif status == "finished":
+            self.stage = "merge"
+
+    def upload_cb(self, sent: int, total: int) -> None:
+        self.stage = "upload"
+        self.pct = (sent * 100.0 / total) if total else 0.0
 
 
 def detect_url(text: str | None) -> str | None:
@@ -99,7 +128,7 @@ def recall(key: str) -> str | None:
 
 
 # --- yuklash ---
-def _ydl_opts(out_dir: str, fmt: str, audio: bool = False) -> dict:
+def _ydl_opts(out_dir: str, fmt: str, audio: bool = False, progress: Progress | None = None) -> dict:
     opts = {
         "outtmpl": os.path.join(out_dir, "%(id)s.%(ext)s"),
         "format": fmt,
@@ -108,8 +137,11 @@ def _ydl_opts(out_dir: str, fmt: str, audio: bool = False) -> dict:
         "no_warnings": True,
         "socket_timeout": 30,
         "retries": 2,
+        "concurrent_fragment_downloads": 4,  # HLS/DASH bo'laklarini parallel yuklash (tezroq)
         "merge_output_format": "mp4",
     }
+    if progress is not None:
+        opts["progress_hooks"] = [progress.ydl_hook]
     if audio:
         opts["postprocessors"] = [
             {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}
@@ -150,29 +182,36 @@ def cleanup(tmp: str | None) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def download_video(url: str) -> tuple[str, str, str]:
+def download_video(url: str, progress: Progress | None = None,
+                   limit: int | None = None) -> tuple[str, str, str]:
     """Videoni yuklaydi. Qaytaradi: (fayl_yo'li, sarlavha, vaqtinchalik_papka).
 
+    limit: fayl hajmi chegarasi (bayt). Standart — MAX_BYTES (bot API).
     Chaqiruvchi cleanup(tmp) ni albatta chaqirishi kerak.
     """
+    cap = MAX_BYTES if limit is None else limit
     tmp = tempfile.mkdtemp(prefix="dl_")
     try:
         title = ""
+        last_exc = None
         for fmt in VIDEO_FORMATS:
             try:
-                info = _run_ydl(url, _ydl_opts(tmp, fmt))
-            except Exception as e:  # yt-dlp xatolarini tushunarli qilib qaytaramiz
-                log.warning("video yuklash xatosi: %s", e)
-                raise DlError(_friendly(e)) from e
+                info = _run_ydl(url, _ydl_opts(tmp, fmt, progress=progress))
+            except Exception as e:  # format topilmasa keyingi variantni sinaymiz
+                log.warning("video yuklash xatosi (format %s): %s", fmt, e)
+                last_exc = e
+                continue
             title = (info.get("title") or title or "").strip()
             path = _find(tmp, (".mp4", ".webm", ".mkv", ".mov"))
             if not path:
                 continue
-            if os.path.getsize(path) <= MAX_BYTES:
+            if os.path.getsize(path) <= cap:
                 return path, title, tmp
             log.info("fayl %s MB, chegaradan katta, pastroq sifatga o'tiladi", os.path.getsize(path) // 1048576)
             os.remove(path)
-        raise TooBig(f"Video {MAX_MB} MB dan katta, Telegram orqali yuborib bo'lmaydi.")
+        if last_exc is not None:
+            raise DlError(_friendly(last_exc)) from last_exc
+        raise TooBig(f"Video {cap // 1048576} MB dan katta.")
     except DlError:
         cleanup(tmp)
         raise
@@ -182,12 +221,12 @@ def download_video(url: str) -> tuple[str, str, str]:
         raise DlError(_friendly(e)) from e
 
 
-def download_audio(url: str) -> tuple[str, str, str]:
+def download_audio(url: str, progress: Progress | None = None) -> tuple[str, str, str]:
     """Videodagi musiqani MP3 qilib yuklaydi. Qaytaradi: (fayl_yo'li, sarlavha, vaqtinchalik_papka)."""
     tmp = tempfile.mkdtemp(prefix="dla_")
     try:
         try:
-            info = _run_ydl(url, _ydl_opts(tmp, "bestaudio/best", audio=True))
+            info = _run_ydl(url, _ydl_opts(tmp, "bestaudio/best", audio=True, progress=progress))
         except Exception as e:
             log.warning("musiqa yuklash xatosi: %s", e)
             raise DlError(_friendly(e)) from e
