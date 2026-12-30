@@ -76,7 +76,10 @@ def _iter_slots(text: str):
         name = clean_name(name)
         if not name or _RESERVED.match(name):
             continue
-        yield int(m.group(1)), name
+        slot_number = int(m.group(1))
+        if slot_number < 3:
+            continue  # 1- va 2-slotlar ajratilmaydi
+        yield slot_number, name
 
 
 def parse_slots(text: str) -> list[str]:
@@ -126,7 +129,7 @@ def slot_report(text: str) -> tuple[list[str], int, int]:
         if _TIME_LINE.match(line):
             continue
         m = _SLOT_LINE.match(line)
-        if not m:
+        if not m or int(m.group(1)) < 3:
             continue
         raw_name = strip_tag(m.group(2).strip())
         cleaned = clean_name(raw_name)
