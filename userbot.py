@@ -1,7 +1,7 @@
-"""Host akkauntini ulash (Telethon) va tanlangan chatlarga postlarni avtomatik yuborish.
+"""Host akkauntini ulash (Telethon) va bot nomidan post tarqatish.
 
 Muhim cheklovlar:
-- Akkaunt orqali faqat botda yaratilgan postlar yuboriladi (erkin matn yuborish yo'q).
+- Akkaunt chatlarni tanlash/ro'yxatini olish uchun ishlatiladi; postlar Bot API orqali bot nomidan yuboriladi.
 - Xabarlar o'qilmaydi, hech qanday xabar handleri ulanmagan.
 - Sessiya bazada shifrlangan (Fernet) holda saqlanadi.
 - Akkaunt xabarlarida inline tugmalar bo'lmaydi (Telegram buni akkauntlarga ruxsat bermaydi).
@@ -16,10 +16,10 @@ from html import escape
 from pathlib import Path
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Message
 
 import db
 from common import NOT_SPECIAL, AnyUser, ibtn
@@ -238,99 +238,77 @@ async def shutdown() -> None:
 
 def schedule_send(bot: Bot, uid: int, html_text: str, post_id: int | None = None,
                   force: bool = False) -> None:
-    """Postni host akkauntidan tanlangan chatlarga fonda yuboradi (botni to'xtatmaydi)."""
-    if not db.get_session(uid) or (not force and not db.get_settings(uid)["autosend"]):
+    """Postni tanlangan chatlarga bot nomidan fonda yuboradi."""
+    if not force and not db.get_settings(uid)["autosend"]:
         return
-    if not db.list_targets(uid) or unavailable_reason():
+    if not db.list_targets(uid):
         return
     task = asyncio.create_task(_auto_send(bot, uid, html_text, post_id))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
 
 
-async def _send_one(c, chat_id: int, text: str):
-    """(None, xabar_id) muvaffaqiyatda, aks holda (xato matni, None)."""
-    for attempt in range(2):
-        try:
-            sent = await c.send_message(chat_id, text, parse_mode="html", link_preview=False)
-            return None, getattr(sent, "id", None)
-        except (errors.FloodWaitError, errors.SlowModeWaitError) as e:
-            if attempt == 0 and e.seconds <= 30:
-                await asyncio.sleep(e.seconds + 1)
-                continue
-            return f"Telegram cheklovi, {e.seconds} soniya kuting", None
-        except errors.ChatWriteForbiddenError:
-            return "bu chatga yozishga ruxsat yo'q", None
-        except errors.UserBannedInChannelError:
-            return "akkaunt bu chatda cheklangan", None
-        except errors.ChannelPrivateError:
-            return "chatga kirish yo'q", None
-        except (errors.AuthKeyUnregisteredError, errors.SessionRevokedError,
-                errors.UserDeactivatedError):
-            raise
-        except Exception as e:
-            logging.exception("yuborishda xato")
-            return type(e).__name__, None
-    return "noma'lum xato", None
+async def _send_one(bot: Bot, chat_id: int, text: str):
+    """(None, message_id) muvaffaqiyatda, aks holda (xato matni, None)."""
+    try:
+        sent = await bot.send_message(
+            chat_id, text, parse_mode="HTML",
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
+        return None, getattr(sent, "message_id", None)
+    except TelegramRetryAfter as e:
+        return f"Telegram cheklovi, {getattr(e, 'retry_after', 1)} soniya kuting", None
+    except TelegramForbiddenError:
+        return "bot guruhda/kanalda yozish huquqiga ega emas", None
+    except TelegramBadRequest as e:
+        return f"Telegram rad etdi: {str(e)[:100]}", None
+    except Exception as e:
+        logging.exception("bot nomidan post yuborishda xato")
+        return type(e).__name__, None
 
 
 async def _auto_send(bot: Bot, uid: int, html_text: str, post_id: int | None = None) -> None:
     async with _send_lock(uid):  # postlar tartib bilan ketadi
         targets = db.list_targets(uid)
-        c = await get_client(uid)
-        if c is None:
-            await _tell(bot, uid, "Akkaunt ulanmagan yoki sessiya tugagan. "
-                                  "Sozlamalar > Akkaunt va chatlar orqali qayta ulang.")
-            return
         ok = 0
         fails = []
         for i, t in enumerate(targets):
-            try:
-                err, msg_id = await _send_one(c, t["chat_id"], html_text)
-            except (errors.AuthKeyUnregisteredError, errors.SessionRevokedError,
-                    errors.UserDeactivatedError):
-                drop_session(uid)
-                await _tell(bot, uid, "Akkaunt sessiyasi bekor qilingan. Qayta ulang.")
-                return
+            err, msg_id = await _send_one(bot, t["chat_id"], html_text)
             if err is None:
                 ok += 1
-                if post_id and msg_id:  # keyinchalik tuzatish uchun xabar raqamini saqlaymiz
+                if post_id and msg_id:
                     db.set_post_msg(post_id, t["chat_id"], msg_id, t["title"])
             else:
                 fails.append(f"{escape(t['title'])}: {escape(err)}")
             if i < len(targets) - 1:
                 await asyncio.sleep(random.uniform(1.5, 3.0))
-        text = f"Chatlarga yuborildi: {ok}/{len(targets)}"
+        text = f"Chatlarga bot nomidan yuborildi: {ok}/{len(targets)}"
         if fails:
             text += "\n" + "\n".join(fails[:5])
         await _tell(bot, uid, text)
 
 
-async def edit_sent(uid: int, post_id: int, html_text: str):
-    """Akkaunt orqali yuborilgan xabarlarni tahrirlaydi. (muvaffaqiyatli, jami, xatolar)"""
+async def edit_sent(bot: Bot, uid: int, post_id: int, html_text: str):
+    """Bot nomidan yuborilgan postlarni Bot API orqali tahrirlaydi."""
     rows = db.list_post_msgs(post_id)
     if not rows:
         return 0, 0, []
     async with _send_lock(uid):
-        c = await get_client(uid)
-        if c is None:
-            return 0, len(rows), ["akkaunt ulanmagan yoki sessiya tugagan"]
         ok, fails = 0, []
         for i, r in enumerate(rows):
             try:
-                await c.edit_message(r["chat_id"], r["msg_id"], html_text,
-                                     parse_mode="html", link_preview=False)
+                await bot.edit_message_text(
+                    html_text, chat_id=r["chat_id"], message_id=r["msg_id"],
+                    parse_mode="HTML", link_preview_options=LinkPreviewOptions(is_disabled=True),
+                )
                 ok += 1
-            except errors.MessageNotModifiedError:
-                ok += 1
-            except (errors.FloodWaitError, errors.SlowModeWaitError) as e:
-                fails.append(f"{escape(r['title'])}: Telegram cheklovi, {e.seconds} soniya kuting")
-            except errors.MessageIdInvalidError:
-                fails.append(f"{escape(r['title'])}: xabar o'chirilgan")
-            except errors.MessageAuthorRequiredError:
-                fails.append(f"{escape(r['title'])}: xabar boshqa akkauntdan")
+            except TelegramBadRequest as e:
+                if "message is not modified" in str(e).lower():
+                    ok += 1
+                else:
+                    fails.append(f"{escape(r['title'])}: {escape(str(e)[:100])}")
             except Exception as e:
-                logging.exception("tahrirlashda xato")
+                logging.exception("bot postini tahrirlashda xato")
                 fails.append(f"{escape(r['title'])}: {type(e).__name__}")
             if i < len(rows) - 1:
                 await asyncio.sleep(random.uniform(0.8, 1.5))
@@ -364,8 +342,8 @@ def menu_view(uid: int):
     if not db.get_session(uid):
         text = (
             "<b>Akkaunt va chatlar</b>\n\nHolat: ulanmagan\n\n"
-            "Akkauntingizni ulasangiz, bot yaratilgan postlarni sizning nomingizdan "
-            "tanlagan guruh va lichkalaringizga avtomatik yuboradi."
+            "Akkaunt chatlarni topish va tanlash uchun ishlatiladi. Postlar bot nomidan yuboriladi. "
+            "Yuborish uchun botni tanlangan guruh/kanallarga qo'shing va yozish huquqini bering."
         )
         return text, _kb([[_btn("Akkauntni ulash", "ub:connect")]], back="st:menu")
     n = len(db.list_targets(uid))
@@ -374,8 +352,8 @@ def menu_view(uid: int):
         "<b>Akkaunt va chatlar</b>\n\nHolat: ulangan\n"
         f"Tanlangan chatlar: <b>{n}</b>\n"
         f"Avto yuborish: <b>{'yoqilgan' if auto else 'oʻchirilgan'}</b>\n\n"
-        "Avto yuborish yoqilgan bo'lsa, post yaratilishi bilan tanlangan chatlarga ketadi. "
-        "Akkaunt orqali yuborilgan xabarlarda nusxalash va ulashish tugmalari bo'lmaydi."
+        "Avto yuborish yoqilgan bo'lsa, post yaratilishi bilan bot nomidan tanlangan chatlarga ketadi. "
+        "Bot tanlangan guruh/kanallarda a'zo va yozish huquqiga ega bo'lishi shart."
     )
     rows = [
         [_btn("Chatlarni tanlash", "ub:pick:0")],

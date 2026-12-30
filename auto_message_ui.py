@@ -137,7 +137,7 @@ async def send_preview(bot: Bot, chat_id: int, job) -> None:
 
 def _no_account(expired: bool = False):
     head = "<b>Sessiya eskirgan</b>" if expired else "<b>Akkaunt ulanmagan</b>"
-    return (head + "\n\nAVTO XABAR sizning Telegram akkauntingiz orqali yuboradi. Avval akkauntni ulang.",
+    return (head + "\n\nAkkaunt faqat guruh/kanallar roʻyxatini olish uchun kerak. Xabarlar endi bot nomidan yuboriladi.",
             KB([[B("🔑 Akkaunt ulash", "ub:connect", "danger")]], back="am:menu"))
 
 
@@ -194,7 +194,7 @@ def v_menu(uid: int):
     last = adb.last_send_ts(uid)
     text = (
         "<b>📢 AVTO XABAR</b>\n\n"
-        f"👤 {account_line(uid)}\n"
+        f"👤 Guruhlar ro'yxati: {account_line(uid)} · 🤖 Yuboruvchi: bot\n"
         f"📌 Vazifalar: <b>{active}</b> faol" + (f" · <b>{paused}</b> pauzada" if paused else "") + "\n"
         f"👥 Tanlangan: <b>{g}</b> guruh · <b>{ch}</b> kanal\n"
         f"🕘 Oxirgi: <b>{_ts_hm(last)}</b> · bugun {adb.sent_since(t0, _scope(uid))} ta, xato {adb.errors_since(t0)}"

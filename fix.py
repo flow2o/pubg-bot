@@ -86,8 +86,8 @@ async def fix_callback(cb: CallbackQuery, state: FSMContext, bot: Bot):
         if not post:
             await cb.answer("Post topilmadi.", show_alert=True)
             return
-        if not db.get_session(uid) or not db.list_targets(uid) or userbot.unavailable_reason():
-            await cb.answer("Akkaunt yoki chatlar ulanmagan (Sozlamalar > Akkaunt va chatlar).",
+        if not db.list_targets(uid):
+            await cb.answer("Yuborish uchun avval chatlarni tanlang (Sozlamalar > Akkaunt va chatlar).",
                             show_alert=True)
             return
         userbot.schedule_send(bot, uid, post["html"], post["id"], force=True)
@@ -135,7 +135,7 @@ async def fix_got_id(message: Message, state: FSMContext, bot: Bot):
         lines.append("Botdagi eski postni tahrirlab bo'lmadi, yangisi yuborildi.")
     db.update_post(post["id"], new_id, html)
 
-    ok, total, fails = await userbot.edit_sent(uid, post["id"], html)
+    ok, total, fails = await userbot.edit_sent(bot, uid, post["id"], html)
     if total:
         lines.append(f"Chatlardagi xabarlar tahrirlandi: {ok}/{total}")
         lines += fails[:5]
