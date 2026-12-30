@@ -65,6 +65,7 @@ import chatcleaner_ui
 import groupmgr_ui
 import tgsvc_ui
 import guard_ui     # guruh boshqaruvi va himoya (moduller 2,4,5,7,8,9) — /guruh paneli
+import dl_ui        # link orqali video (720p) va musiqa (MP3) yuklash
 import userbot
 from storage import SqliteStorage
 from common import (
@@ -712,6 +713,7 @@ async def main():
     dp.include_router(adminx.router)
     dp.include_router(adm_common.router)   # yangi admin panel (admin_ui, admin_ui2 handlerlari shu routerda)
     dp.include_router(guide.router)
+    dp.include_router(dl_ui.router)       # link yuborilsa video/musiqa; oxirgi — boshqa handlerlarni buzmaydi
     web_runner = await keepalive.start()          # Render uxlamasligi uchun (faqat PORT bo'lsa)
     backup_task = asyncio.create_task(backup.loop(bot))
     uptime_task = asyncio.create_task(uptime.loop(bot))

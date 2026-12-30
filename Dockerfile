@@ -2,7 +2,7 @@ FROM python:3.12-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus \
-       tesseract-ocr-fra tesseract-ocr-chi-sim fonts-dejavu-core fonts-noto-cjk \
+       tesseract-ocr-fra tesseract-ocr-chi-sim fonts-dejavu-core fonts-noto-cjk ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
