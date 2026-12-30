@@ -48,7 +48,8 @@ def menu_view():
         lines += ["", "<b>Eng faol chatlar</b>"] + [
             f"• {escape(t['title'] or str(t['chat_id']))} — {t['joins']} kirish, {t['leaves']} chiqish" for t in o["top"]]
     rows = [[("📋 Chatlar ro'yxati", "cc:l:0")],
-            [("⛔ Hammasini o'chirish" if cc.is_on() else "✅ Yoqish", "cc:g"), ("ℹ️ Qanday ishlaydi", "cc:help")], _nav()]
+            [("⛔ Barcha chatlarda o'chirish" if cc.is_on() else "✅ Barcha chatlarda yoqish", "cc:g")],
+            [("ℹ️ Qo'llanma", "cc:help")], _nav()]
     return "\n".join(lines), K(rows)
 
 

@@ -177,7 +177,7 @@ def v_account(uid: int):
     rows = []
     if has and code != "expired":
         rows.append([B("🔄 Tekshirish", "am:acck"), B("🔁 Almashtirish", "am:accsw")])
-        rows.append([B("⏏️ Uzish", "am:accoff", "danger")])
+        rows.append([B("⏏️ Akkauntni uzish", "am:accoff", "danger")])
     else:
         rows.append([B("🔑 Akkaunt ulash", "ub:connect", "danger")])
     return "\n".join(lines), KB(rows, back="am:menu")
@@ -200,21 +200,21 @@ def v_menu(uid: int):
         f"🕘 Oxirgi: <b>{_ts_hm(last)}</b> · bugun {adb.sent_since(t0, _scope(uid))} ta, xato {adb.errors_since(t0)}"
     )
     rows = [
-        [B("➕ Yangi xabar", "am:new", "success"), B("📋 Vazifalar", "am:jobs:0", "primary")],
-        [B("👤 Akkaunt", "am:acc", "danger"), B("👥 Guruhlar", "am:grps:0")],
+        [B("➕ Yangi vazifa", "am:new", "success"), B("📋 Vazifalarim", "am:jobs:0", "primary")],
+        [B("👤 Akkaunt", "am:acc"), B("👥 Guruhlar", "am:grps:0")],
     ]
     if active:
-        rows.append([B("🚨 FAVQULODDA PAUZA", "am:panic", "danger")])
-    rows.append([B("⚙️ Boshqa", "am:more")])        # jadval, statistika, shablonlar, tarix, sozlamalar
-    rows.append([B("⬅️ Admin panel", "nx:ap"), B("🏠 Asosiy menyu", "nx:home")])
+        rows.append([B("🚨 Barcha vazifalarni pauza qilish", "am:panic", "danger")])
+    rows.append([B("⚙️ Qo'shimcha bo'limlar", "am:more")])
+    rows.append([B("🏠 Asosiy menyu", "nx:home")])
     return text, KB(rows)
 
 
 def v_more():
     rows = [
-        [B("⏱ Jadval", "am:sched"), B("📊 Statistika", "am:stats")],
-        [B("📑 Shablonlar", "am:tpls"), B("🕘 Admin tarixi", "am:aud")],
-        [B("⚙️ Sozlamalar", "am:set")],
+        [B("⏱ Umumiy jadval", "am:sched"), B("📊 Umumiy statistika", "am:stats")],
+        [B("📑 Shablonlar", "am:tpls"), B("🕘 Harakatlar tarixi", "am:aud")],
+        [B("⚙️ Tizim sozlamalari", "am:set")],
     ]
     return "<b>⚙️ Boshqa</b>", KB(rows, back="am:menu")
 
@@ -245,10 +245,8 @@ def v_hub(job):
         has_chats = bool(adb.job_chats(jid, only_enabled=True))
         if not has_msg:
             guide = "\n\n<b>1/3 · Xabarni yozing.</b>"
-            rows.append([B("📝 Xabar yozish", f"am:msg:{jid}", "success")])
         elif not has_chats:
             guide = "\n\n<b>2/3 · Guruhlarni tanlang.</b>"
-            rows.append([B("👥 Guruhlarni tanlash", f"am:grp:{jid}:0", "success")])
         else:
             guide = f"\n\n<b>3/3 · Intervalni tanlang</b> (hozir: har {am.fmt_interval(job['interval_min'])}), so'ng boshlang."
             rows.append([B(lbl, f"am:wiv:{jid}:{m}") for lbl, m in (("30 daq", 30), ("1 soat", 60), ("2 soat", 120), ("4 soat", 240))])
@@ -262,11 +260,11 @@ def v_hub(job):
         rows.append([B("▶️ Davom ettirish", f"am:resume:{jid}", "success"), B("⏹ To'xtatish", f"am:stop:{jid}", "danger")])
         rows.append([B("🔁 Qayta boshlash", f"am:restart:{jid}")])
     rows += [
-        [B("📝 Xabar", f"am:msg:{jid}", "primary"), B("👥 Guruhlar", f"am:grp:{jid}:0", "primary")],
-        [B("⏱ Jadval", f"am:sch:{jid}", "primary"), B("👁 Preview", f"am:prev:{jid}")],
-        [B("🧪 Sinov", f"am:test:{jid}"), B("📊 Statistika", f"am:jst:{jid}")],
-        [B("💾 Shablon", f"am:tsave:{jid}"), B("✏️ Nomi", f"am:ren:{jid}")],
-        [B("🗑 O'chirish", f"am:del:{jid}", "danger")],
+        [B("📝 Xabar matni", f"am:msg:{jid}"), B("👥 Qabul qiluvchilar", f"am:grp:{jid}:0")],
+        [B("⏱ Yuborish jadvali", f"am:sch:{jid}"), B("👁 Ko'rib chiqish", f"am:prev:{jid}")],
+        [B("🧪 Sinov yuborish", f"am:test:{jid}"), B("📊 Natijalar", f"am:jst:{jid}")],
+        [B("💾 Shablon sifatida saqlash", f"am:tsave:{jid}"), B("✏️ Vazifa nomi", f"am:ren:{jid}")],
+        [B("🗑 Vazifani o'chirish", f"am:del:{jid}", "danger")],
     ]
     return am.job_card(job) + guide, KB(rows, back="am:jobs:0")
 
@@ -274,10 +272,10 @@ def v_hub(job):
 def v_sched(job):
     jid = job["id"]
     rows = [
-        [B(f"⏱ Interval: {am.fmt_interval(job['interval_min'])}", f"am:schi:{jid}"),
-         B(f"⏳ Kutish: {am.fmt_gap(job['gap_sec'])}", f"am:schg:{jid}")],
+        [B(f"⏱ Takrorlash oralig'i: {am.fmt_interval(job['interval_min'])}", f"am:schi:{jid}")],
+        [B(f"⏳ Guruhlar orasidagi kutish: {am.fmt_gap(job['gap_sec'])}", f"am:schg:{jid}")],
         [B("🔁 Takrorlash" if job["repeat"] else "1️⃣ Bir marta", f"am:rep:{jid}")],
-        [B("🕐 Boshlanish", f"am:schs:{jid}"), B("🏁 Tugash", f"am:sche:{jid}")],
+        [B("🕐 Boshlanish vaqti", f"am:schs:{jid}"), B("🏁 Tugash vaqti", f"am:sche:{jid}")],
         [B("🔢 Sikllar soni", f"am:schc:{jid}")],
     ]
     text = ("<b>⏱ Jadval</b>\n\n" + am.schedule_text(job) +

@@ -110,9 +110,10 @@ def view(uid: int):
     elif goal:
         lines += ["", f"Keyingi mukofotgacha yana <b>{need}</b> ta haqiqiy referal kerak."]
     rows = [[ibtn("📋 Havolani nusxalash", "primary", copy_text=CopyTextButton(text=link))]]
-    for t in ready:
-        rows.append([ibtn(f"🎁 Mukofotni so'rash: {t['title']}", "success", callback_data=f"nx:ref:claim:{t['id']}")])
-    rows.append([ibtn("👥 Taklif qilinganlarim", callback_data="nx:ref:list:0")])
+    reward_buttons = [ibtn(f"🎁 {t['title']}", "success", callback_data=f"nx:ref:claim:{t['id']}") for t in ready]
+    for i in range(0, len(reward_buttons), 2):
+        rows.append(reward_buttons[i:i + 2])
+    rows.append([ibtn("👥 Taklif qilganlarim", callback_data="nx:ref:list:0")])
     rows.append(home_row())
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 

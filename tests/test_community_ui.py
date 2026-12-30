@@ -164,8 +164,9 @@ async def test_grace_user_can_skip_then_blocked_after_grace():
 def test_main_menu_layout_and_admin_button():
     user = mk()
     kb = common.community_kb(user)
-    # V8: AVTO XABAR hammaga ochiq — birinchi qatorda
-    assert labels(kb)[:5] == [["AVTO XABAR"], ["FOR HOST"], ["SCRIMS & FREE AGENTS"], ["PROFIL", "GROUP MANAGE", "GIVEAWAY"], ["REFERAL", "YORDAM"]]
+    # AVTO XABAR birinchi qatorda; Scrims/Free Agents va esports menyu tugmalari yashirilgan.
+    assert labels(kb)[:4] == [["AVTO XABAR"], ["FOR HOST"], ["PROFIL", "GROUP MANAGE", "GIVEAWAY"], ["REFERAL", "YORDAM"]]
+    assert not any("scrim" in b.lower() or "free agent" in b.lower() or "esports" in b.lower() for row in labels(kb) for b in row)
     flat = [b for r in labels(kb) for b in r]
     assert common.BTN_ADMIN not in flat                                  # oddiy foydalanuvchiga admin tugmasi ko'rinmaydi
     assert not any("stars" in b.lower() or "premium" in b.lower() for b in flat)

@@ -7,3 +7,5 @@ tests
 .pytest_cache
 *.zip
 backup-tmp.db
+
+.envx

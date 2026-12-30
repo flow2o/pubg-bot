@@ -28,6 +28,7 @@ router = Router()
 # ---------------------------------------------------------------------------------------------
 
 PUBLIC = [("start", "Boshlash"), ("menu", "Asosiy menyu"), ("back", "Orqaga"), ("lang", "Tilni tanlash"), ("profil", "Mening profilim"),
+          ("join_tournament", "Jamoani turnirga yozish"),
           ("cancel", "Joriy amalni bekor qilish"), ("dizayn", "Dizaynlar"), ("id", "Mening ID raqamim")]
 HOST = [("turnirlar", "Mening turnirlarim"), ("natija", "Oxirgi turnir: Overall"), ("fraggers", "Oxirgi turnir: Top 5 fragger"),
         ("match", "Matchni qayta hisoblash"), ("screenshot", "Screenshot orqali rez va fraggers"),

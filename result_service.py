@@ -474,3 +474,9 @@ def _chunks(head: str, lines: list[str]) -> list[str]:
 
 def clone(pv: dict) -> dict:
     return copy.deepcopy(pv)
+
+
+def confidence_score(pv: dict, pages: list[dict] | None = None) -> float:
+    """0..100 review quality indicator; not a guarantee that OCR is correct."""
+    import pts_quality
+    return pts_quality.confidence(pv, pages)

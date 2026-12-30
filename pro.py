@@ -186,11 +186,20 @@ def _grid(prefix: str, values, per=6):
 # preview ko'rsatish
 # ---------------------------------------------------------------------------------------------
 
+def _track_edit(p: dict, path: str, old, new) -> None:
+    edits = p.setdefault("field_edits", [])
+    edits.append({"path": str(path)[:120], "old": old, "new": new})
+
+
 async def send_report(target: Message, tid: int, p: dict, section: str = "main") -> None:
     ctx = _ctx(tid, p)
     pv = p["pv"]
     S.refresh(pv, ctx)
     msgs = S.format_report(pv, ctx, section, total=_total(tid))
+    if section == "main" and msgs:
+        import pts_quality
+        score = pts_quality.confidence(pv, p.get("pages", []))
+        msgs[0] = f"🧭 <b>OCR sifat bahosi: {score:.1f}/100</b> (avtomatik baho, yakuniy tekshiruv host zimmasida)\n\n" + msgs[0]
     for i, m in enumerate(msgs):
         last = i == len(msgs) - 1
         await target.answer(m, reply_markup=review_kb(pv, tid) if last else None)
@@ -281,9 +290,11 @@ async def _process_one(bot: Bot, tid: int, mnum: int, replace: bool, f: dict, se
         return "used", f"Match {used:02d} da allaqachon ishlatilgan (ikki marta hisoblanmaydi)", None
     t0 = time.time()
     page, ai_note = None, ""
+    used_ai = False
     if ai_vision.available():
         try:
             page = await ai_vision.read_page(raw)
+            used_ai = True
         except result_ocr.OcrError as err:
             return "err", str(err), None
         except Exception as err:
@@ -304,6 +315,7 @@ async def _process_one(bot: Bot, tid: int, mnum: int, replace: bool, f: dict, se
     if page.kind == "unknown" or not page.blocks:
         return "err", "bu rasmda jamoa ro'yxati yoki natija topilmadi", None
     d = result_parser.page_to_dict(page)
+    d["source"] = "ai" if used_ai else "local"
     note = ai_note
     if page.width and page.width < LOW_RES_WIDTH and not ai_note and not ai_vision.available():
         note = f"past o'lcham ({page.width} px): «Fayl» sifatida yuborgan ma'qul"
@@ -613,6 +625,7 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         return
     if act == "ss":
         s = int(parts[4])
+        _track_edit(p, f"teams[{ti}].slot", t_["slot"], s or None)
         S.set_slot(pv, ctx, ti, s or None)
         await changed()
         return
@@ -624,6 +637,7 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await cb.answer()
         return
     if act == "ps":
+        _track_edit(p, f"teams[{ti}].place", t_["place"], int(parts[4]))
         S.set_place(pv, ctx, ti, int(parts[4]))
         await changed()
         return
@@ -665,6 +679,7 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await cb.answer()
         return
     if act == "pks":
+        _track_edit(p, f"teams[{ti}].players[{pi}].kills", pl["kills"], int(parts[5]))
         S.set_kills(pv, ctx, ti, pi, int(parts[5]))
         await changed()
         return
@@ -672,6 +687,7 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await _ask(state, cb, tid, f"pk:{ti}:{pi}", "🔫 Kill sonini yuboring (0 dan 60 gacha):", f"pr:p:{tid}:{ti}:{pi}")
         return
     if act == "pd":
+        _track_edit(p, f"teams[{ti}].players[{pi}]", pl.get("name"), None)
         S.remove_player(pv, ctx, ti, pi)
         await changed("O'chirildi")
         return
@@ -744,7 +760,8 @@ async def _go(cb: CallbackQuery, state: FSMContext, uid: int, tid: int, p: dict)
         S.refresh(pv, ctx)
         db.log_activity(uid, "pro")
         newp = {"stage": "review", "files": [{"fid": f["fid"], "uq": f["uq"], "st": f["st"]} for f in p["files"]],
-                "pages": pages, "pv": pv, "shas": [pg["sha"] for pg in pages], "replace_mid": p.get("replace_mid")}
+                "pages": pages, "pv": pv, "shas": [pg["sha"] for pg in pages], "replace_mid": p.get("replace_mid"),
+                "field_edits": p.get("field_edits", [])}
         _save(uid, tid, newp)
         await state.clear()
         await show(cb, f"✅ Hisoblandi ({c['ok']}/{c['all']} rasm). Quyida preview.")
@@ -808,6 +825,7 @@ async def got_text(message: Message, state: FSMContext):
             if slot not in ctx["by_slot"] or not 1 <= place <= 25 or not 0 <= kills <= 99:
                 raise ValueError
             S.add_manual_team(pv, ctx, slot, place, kills)
+            _track_edit(p, "teams.manual_add", None, {"slot": slot, "place": place, "kills": kills})
             _save(uid, tid, p)
             await state.clear()
             await message.answer("✅ Jamoa qo'shildi.", reply_markup=edit_kb(pv, tid))
@@ -816,17 +834,22 @@ async def got_text(message: Message, state: FSMContext):
         if kind == "pn":
             if not 1 <= len(txt) <= 32:
                 raise ValueError
-            S.set_nick(pv, ctx, ti, int(a[1]), txt)
+            pi = int(a[1]); old = pv["teams"][ti]["players"][pi]["name"]
+            _track_edit(p, f"teams[{ti}].players[{pi}].nickname", old, txt)
+            S.set_nick(pv, ctx, ti, pi, txt)
         elif kind == "pk":
             k = int(txt)
             if not 0 <= k <= 60:
                 raise ValueError
-            S.set_kills(pv, ctx, ti, int(a[1]), k)
+            pi = int(a[1]); old = pv["teams"][ti]["players"][pi]["kills"]
+            _track_edit(p, f"teams[{ti}].players[{pi}].kills", old, k)
+            S.set_kills(pv, ctx, ti, pi, k)
         elif kind == "pa":
             name, _, k = txt.rpartition(" ")
             if not name.strip() or not 0 <= int(k) <= 60:
                 raise ValueError
             S.add_player(pv, ctx, ti, name.strip(), int(k))
+            _track_edit(p, f"teams[{ti}].players.add", None, {"name": name.strip(), "kills": int(k)})
         else:
             raise ValueError
     except (ValueError, IndexError, TypeError):
@@ -855,8 +878,19 @@ async def _confirm(cb, state, uid, tid, t, p, pv, ctx) -> None:
     try:
         cd = S.commit_data(pv, ctx)
         try:
-            ptsdb.commit_match(tid, ctx["mnum"], cd["entries"], cd["players"], cd["roster"],
-                               p.get("shas", []), p.get("replace_mid"))
+            mid = ptsdb.commit_match(tid, ctx["mnum"], cd["entries"], cd["players"], cd["roster"],
+                                     p.get("shas", []), p.get("replace_mid"))
+            # OCR natijasi faqat host tasdiqlagandan keyin auditga yoziladi.
+            try:
+                import pts_quality
+                page_sources = {pg.get("source", "local") for pg in p.get("pages", [])}
+                audit_source = "mixed" if len(page_sources) > 1 else (next(iter(page_sources)) if page_sources else "local")
+                rid, score = pts_quality.audit_preview(ptsdb, tid, ctx["mnum"], uid, pv, p.get("pages", []),
+                                                       source=audit_source, match_id=mid, edits=p.get("field_edits", []))
+                logging.info("PTS confirmed request_id=%s tournament_id=%s match_id=%s confidence=%s",
+                             rid, tid, mid, score)
+            except Exception:
+                logging.exception("PTS audit yozilmadi (match saqlandi): tournament_id=%s match_id=%s", tid, mid)
         except ValueError as err:
             await cb.answer(f"Saqlanmadi: {err}", show_alert=True)
             return

@@ -89,9 +89,10 @@ def menu_view(uid: int):
     text = (botcfg.tt("giveaway_intro", i18n.lang_of(uid))
             + f"\n\n📊 Haftalik bepul limit: <b>{gw.limit_text(uid)}</b>")
     rows = [
-        [ibtn("➕ Yangi konkurs", callback_data="nx:gw:new")],
-        [ibtn("🟢 Faollar", callback_data="nx:gwm:mya:0"), ibtn("🗄 Arxiv", callback_data="nx:gwm:arc:0")],
-        [ibtn("🎟 Qatnashganlarim", callback_data="nx:gwm:joined:0")],
+        [ibtn("➕ Yangi konkurs", "success", callback_data="nx:gw:new")],
+        [ibtn("🟢 Faollar", callback_data="nx:gwm:mya:0"),
+         ibtn("🗄 Arxiv", callback_data="nx:gwm:arc:0")],
+        [ibtn("🎟 Men qatnashganlar", callback_data="nx:gwm:joined:0")],
         home_row(),
     ]
     return text, kb_of(rows)
@@ -650,7 +651,7 @@ async def manage_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
     if act in ("my", "act", "joined", "mya", "arc"):
         if act == "mya":
             rows, more = gw.list_owner_status(uid, gw.ACTIVE_STATUSES, arg)
-            await edit(*list_view("🟢 Faol konkurslarim", rows, more, "mya"))
+            await edit(*list_view("🟢 Faollarim", rows, more, "mya"))
         elif act == "arc":
             rows, more = gw.list_owner_status(uid, gw.ARCHIVE_STATUSES, arg)
             await edit(*list_view("🗄 Arxiv", rows, more, "arc"))
@@ -659,7 +660,7 @@ async def manage_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
             await edit(*list_view("📋 Mening konkurslarim", rows, more, "my"))
         elif act == "act":
             rows, more = gw.list_active(arg)
-            await edit(*list_view("🟢 Faol konkurslar", rows, more, "act"))
+            await edit(*list_view("🟢 Faollar", rows, more, "act"))
         else:
             rows, more = gw.list_joined(uid, arg)
             await edit(*list_view("🎟 Qatnashgan konkurslarim", rows, more, "joined"))

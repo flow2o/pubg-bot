@@ -1355,7 +1355,7 @@ async def extra_actions(cb, state, uid, act, a):
         if not t:
             return STALE
         if act == "regreset":
-            db.set_text(f"reg_{t['id']}", "")
+            ptsdb.save_ruleset(t["id"], uid, {"place": [10, 6, 5, 4, 3, 2, 1, 1], "kill": 1})
             await state.clear()
             await show(cb, *reg_view(t))
             return "Standart reglament qaytarildi"
@@ -1544,7 +1544,7 @@ async def got_reg(message: Message, state: FSMContext):
     except (ValueError, IndexError):
         await message.answer("Format: <code>10 6 5 4 3 2 1 1</code> (1–25 ta son, 0–100). 2-qatorda kill ochkosi (ixtiyoriy).")
         return
-    db.set_text(f"reg_{t['id']}", json.dumps({"place": places, "kill": kill}))
+    ptsdb.save_ruleset(t["id"], message.from_user.id, {"place": places, "kill": kill})
     await state.clear()
     text, kb = reg_view(t)
     await message.answer("✅ Saqlandi. Jadval shu reglament bo'yicha qayta hisoblanadi.\n\n" + text, reply_markup=kb)

@@ -55,7 +55,9 @@ def test_automsg_added_to_start_of_old_saved_layout():
     botcfg.set_raw("menu_layout", json.dumps(old), None, record=False)
     botcfg.set_raw("cfg:automsg_added", None, None, record=False)
     lay = botcfg.layout()
-    assert lay[0] == ["automsg"] and [r for r in lay[1:] if r not in (["groupmgr"], ["tgsvc"])] == old
+    # Scrims/Free Agents foydalanuvchi menyusidan ataylab yashiriladi.
+    expected = [["host"], ["profile"]]
+    assert lay[0] == ["automsg"] and [r for r in lay[1:] if r not in (["groupmgr"], ["tgsvc"])] == expected
     botcfg.set_layout([list(r) for r in botcfg.DEFAULT_LAYOUT])
     assert botcfg.layout() == [list(r) for r in botcfg.DEFAULT_LAYOUT]
 

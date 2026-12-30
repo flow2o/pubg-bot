@@ -398,11 +398,121 @@ def m4_tgsvc_wallet(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS tgsvc_ledger_user ON tgsvc_ledger(user_id)")
 
 
+
+def m5_esports_platform(conn: sqlite3.Connection) -> None:
+    """Tournament Manager + Team Management + PTS/OCR audit. Additive only."""
+    exec_script(conn, 
+        """
+        CREATE TABLE IF NOT EXISTS es_tournaments(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INTEGER NOT NULL, title TEXT NOT NULL,
+            format TEXT NOT NULL DEFAULT 'squad', map_name TEXT NOT NULL DEFAULT 'Erangel',
+            starts_at TEXT, registration_deadline TEXT, max_teams INTEGER NOT NULL DEFAULT 25,
+            status TEXT NOT NULL DEFAULT 'draft', timezone TEXT NOT NULL DEFAULT 'Asia/Tashkent',
+            rules_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS es_tournaments_owner ON es_tournaments(owner_id, id DESC);
+        CREATE INDEX IF NOT EXISTS es_tournaments_status ON es_tournaments(status, starts_at);
+        CREATE TABLE IF NOT EXISTS es_teams(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INTEGER NOT NULL, name TEXT NOT NULL,
+            tag TEXT NOT NULL DEFAULT '', logo_file_id TEXT NOT NULL DEFAULT '',
+            captain_user_id INTEGER, status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS es_teams_owner ON es_teams(owner_id, id DESC);
+        CREATE UNIQUE INDEX IF NOT EXISTS es_teams_owner_name ON es_teams(owner_id, name COLLATE NOCASE);
+        CREATE TABLE IF NOT EXISTS es_team_members(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, team_id INTEGER NOT NULL, user_id INTEGER,
+            nickname TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'player', position TEXT NOT NULL DEFAULT '',
+            language TEXT NOT NULL DEFAULT '', contact_consent INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active', added_by INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(team_id) REFERENCES es_teams(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS es_members_team ON es_team_members(team_id, status, role);
+        CREATE UNIQUE INDEX IF NOT EXISTS es_members_nick_active ON es_team_members(team_id, nickname COLLATE NOCASE) WHERE status='active';
+        CREATE TABLE IF NOT EXISTS es_team_invites(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, team_id INTEGER NOT NULL, code TEXT NOT NULL UNIQUE,
+            created_by INTEGER NOT NULL, expires_at TEXT, max_uses INTEGER NOT NULL DEFAULT 1,
+            uses INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(team_id) REFERENCES es_teams(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS es_tournament_entries(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, tournament_id INTEGER NOT NULL, team_id INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'registered', checked_in_at TEXT, roster_locked INTEGER NOT NULL DEFAULT 0,
+            roster_snapshot TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(tournament_id, team_id),
+            FOREIGN KEY(tournament_id) REFERENCES es_tournaments(id) ON DELETE CASCADE,
+            FOREIGN KEY(team_id) REFERENCES es_teams(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS es_entries_tournament ON es_tournament_entries(tournament_id, status);
+        CREATE TABLE IF NOT EXISTS es_waitlist(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, tournament_id INTEGER NOT NULL, team_id INTEGER NOT NULL,
+            queue_no INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'waiting',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tournament_id,team_id),
+            UNIQUE(tournament_id,queue_no)
+        );
+        CREATE TABLE IF NOT EXISTS es_tournament_rounds(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, tournament_id INTEGER NOT NULL, round_no INTEGER NOT NULL,
+            title TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'scheduled',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tournament_id,round_no)
+        );
+        CREATE TABLE IF NOT EXISTS es_round_matches(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, round_id INTEGER NOT NULL, match_no INTEGER NOT NULL,
+            map_name TEXT NOT NULL DEFAULT 'Erangel', room_id TEXT NOT NULL DEFAULT '',
+            room_password TEXT NOT NULL DEFAULT '', starts_at TEXT, status TEXT NOT NULL DEFAULT 'scheduled',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(round_id,match_no),
+            FOREIGN KEY(round_id) REFERENCES es_tournament_rounds(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS es_room_assignments(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, match_id INTEGER NOT NULL, team_id INTEGER NOT NULL,
+            slot_no INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(match_id,team_id), UNIQUE(match_id,slot_no),
+            FOREIGN KEY(match_id) REFERENCES es_round_matches(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS es_free_agents(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL UNIQUE, nickname TEXT NOT NULL,
+            position TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT '',
+            contact_consent INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'available',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS es_free_agents_search ON es_free_agents(status,position,language);
+        CREATE TABLE IF NOT EXISTS es_events(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER NOT NULL, entity_type TEXT NOT NULL,
+            entity_id INTEGER NOT NULL, action TEXT NOT NULL, details_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS es_events_entity ON es_events(entity_type, entity_id, id DESC);
+        CREATE TABLE IF NOT EXISTS pts_rulesets(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL DEFAULT 'legacy', tournament_id INTEGER NOT NULL, version INTEGER NOT NULL,
+            rules_json TEXT NOT NULL, created_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(scope, tournament_id, version)
+        );
+        CREATE TABLE IF NOT EXISTS pts_result_audit(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, tournament_id INTEGER NOT NULL, match_id INTEGER,
+            actor_id INTEGER NOT NULL, field_path TEXT NOT NULL, old_value TEXT, new_value TEXT,
+            source TEXT NOT NULL DEFAULT 'manual', request_id TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS pts_audit_match ON pts_result_audit(tournament_id, match_id, id DESC);
+        CREATE TABLE IF NOT EXISTS pts_ocr_runs(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, tournament_id INTEGER NOT NULL,
+            match_num INTEGER NOT NULL, source TEXT NOT NULL DEFAULT 'local', confidence REAL NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'review', payload_sha TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS pts_ocr_tournament ON pts_ocr_runs(tournament_id, match_num, id DESC);
+        """
+    )
+
+
 MIGRATIONS = [
     (1, "community_core", m1_community_core),
     (2, "unify_bans", m2_unify_bans),
     (3, "tgsvc", m3_tgsvc),
     (4, "tgsvc_wallet", m4_tgsvc_wallet),
+    (5, "esports_platform", m5_esports_platform),
 ]
 
 

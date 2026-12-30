@@ -48,7 +48,7 @@ LEGACY_LABELS = {
     "referral": ["👥 REFERAL"], "giveaway": ["🎁 GIVEAWAY"], "pro": ["💎 PRO"], "help": ["📞 YORDAM"],
     "automsg": ["📢 AVTO XABAR"],
 }
-DEFAULT_LAYOUT = [["automsg"], ["host"], ["scrims"], ["profile", "groupmgr", "giveaway"], ["referral", "help"], ["tgsvc"]]
+DEFAULT_LAYOUT = [["automsg"], ["host"], ["profile", "groupmgr", "giveaway"], ["referral", "help"], ["tgsvc"]]
 BTN_HOME_DEFAULT = "🏠 Asosiy menyu"
 
 # kalit -> (admin uchun nomi, standart matn). {name} kabi o'rinbosarlar faqat ko'rsatilgan joyda ishlaydi.
@@ -293,6 +293,13 @@ def layout() -> list[list[str]]:
         raw = [r for r in raw if r]
         set_raw("menu_layout", json.dumps(raw), None, record=False)
         set_raw("cfg:pro_unlisted_v1", "1", None, record=False)
+    if not get("cfg:hide_scrims_freeagents_v1"):
+        # Scrims/Free Agents va esports bo'limlari asosiy menyudan olib tashlandi;
+        # ma'lumotlar va ichki admin boshqaruvi o'chirilmaydi.
+        raw = [[k for k in r if k != "scrims"] for r in raw]
+        raw = [r for r in raw if r]
+        set_raw("menu_layout", json.dumps(raw), None, record=False)
+        set_raw("cfg:hide_scrims_freeagents_v1", "1", None, record=False)
     seen, rows = set(), []
     known = set(BUTTONS) | {"c:" + i for i in customs()}
     for row in raw:

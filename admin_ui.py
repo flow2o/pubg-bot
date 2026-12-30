@@ -33,29 +33,44 @@ def _loc(s):
 # ---------- bosh menyu ----------
 
 def panel_view():
-    import pts
     paused = db.get_text("paused", "0") == "1"
-    pro_on = pts.pro_beta()
-    import ai_vision
-    ai_on = ai_vision.admin_enabled()
     rows = [
         [("📊 Dashboard", "nx:ad", "primary"), ("👥 Foydalanuvchilar", "nx:au:l:0", "primary")],
-        [("🔎 Qidiruv", "nx:au:find", "primary"), ("🎮 HOST boshqaruvi", "nx:hm", "primary")],
+        [("🔎 Foydalanuvchi qidirish", "nx:au:find", "primary"), ("🎮 HOST boshqaruvi", "nx:hm", "primary")],
         [("🎁 Giveaway", "nx:agw:l:0", "primary"), ("👥 Referal", "nx:ar", "primary")],
         [("📢 Majburiy obuna", "rq:menu", "primary"), ("✏️ Bot Editor", "nx:ed", "primary")],
         [("🔔 Xabarnomalar", "nx:nt", "primary"), ("📈 Statistika", "adm:stats", "primary")],
-        [("🛡 Adminlar va huquqlar", "nx:perm", "primary"), ("💾 Database va backup", "nx:db", "primary")],
-        [("🧾 Audit log", "nx:audit:0", "primary"), ("🌐 Scrims & Free Agents", "nx:asc", "primary")],
-        [("🆕 Yangi funksiyalar (v5 dan keyin)", "nx:new", "success")],
-        [("📱 Telegram xizmatlari", "tgs:admin", "primary")],
-        [("📢 AVTO XABAR", "am:menu", "success"),
-         ("📸 Screenshot rez: " + ("✅ ochiq" if pro_on else "⛔ yopiq"), "nx:proopen", "primary")],
-        [("🤖 AI o'qish: " + ("yoqilgan" if ai_on else "o'chiq"), "nx:aivis", "primary"),
-         ("🧹 CHATCLEANER", "cc:menu", "primary")],
-        [("🗂 Eski panel", "adm:legacy", "primary")],
-        [("▶️ Botni yoqish" if paused else "⏸ Botni vaqtincha to'xtatish", "adm:pause", "success" if paused else "danger")],
+        [("🛡 Admin huquqlari", "nx:perm", "primary"), ("💾 Baza va zaxira", "nx:db", "primary")],
+        [("🧾 Audit tarixi", "nx:audit:0", "primary"), ("🗂 Eski panel", "adm:legacy", "primary")],
+        [("📢 AVTO XABAR", "am:menu", "success"), ("📱 Telegram xizmatlari", "tgs:admin", "primary")],
+        [("⚙️ Bot funksiyalari", "nx:af", "primary")],
+        [(("▶️ Botni yoqish" if paused else "⏸ Botni vaqtincha to'xtatish"), "adm:pause", "success" if paused else "danger")],
     ]
     return "<b>🛠 Admin panel — TOURNAMENT COMMUNITY</b>\nBo'limni tanlang:", K(rows)
+
+
+def features_view():
+    import ai_vision
+    import pts
+    pro_on = pts.pro_beta()
+    ai_on = ai_vision.admin_enabled()
+    rows = [
+        [("📸 Screenshot rez: " + ("✅ ochiq" if pro_on else "⛔ yopiq"), "nx:proopen", "primary")],
+        [("🤖 AI o'qish: " + ("yoqilgan" if ai_on else "o'chiq"), "nx:aivis", "primary")],
+        [("🧹 CHATCLEANER", "cc:menu", "primary"), ("🛡 Guruh moderatsiyasi", "nx:new:gg", "primary")],
+        [("🆕 Yangi funksiyalar haqida", "nx:new", "primary")],
+        [("⬅️ Admin panel", "nx:ap", "primary")],
+    ]
+    return "<b>⚙️ Bot funksiyalari</b>\n\nKerakli funksiyani tanlang:", K(rows)
+
+
+@router.callback_query(F.data == "nx:af")
+async def cb_features(cb: CallbackQuery):
+    if not is_admin(cb.from_user.id):
+        await cb.answer("Faqat admin.", show_alert=True)
+        return
+    await edit(cb, *features_view())
+    await cb.answer()
 
 
 @router.callback_query(F.data == "nx:proopen")

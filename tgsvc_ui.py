@@ -70,10 +70,8 @@ MAIN_TEXT = ("<b>📱 Telegram xizmatlari</b>\n\n"
 
 def _main_kb() -> InlineKeyboardMarkup:
     return _kb([
-        [("🎁 Telegram Premium", "tgs:prem", "success")],
-        [("⭐ Stars do'stga", "tgs:stars", "success")],
-        [("📦 Buyurtmalarim", "tgs:orders", "primary")],
-        [("ℹ️ Qo'llanma", "tgs:help", "primary")],
+        [("🎁 Telegram Premium", "tgs:prem", "success"), ("⭐ Stars do'stga", "tgs:stars", "success")],
+        [("📦 Buyurtmalarim", "tgs:orders", "primary"), ("ℹ️ Qo'llanma", "tgs:help", "primary")],
         [("🏠 Asosiy menyu", "nx:home", None)],
     ])
 

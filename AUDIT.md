@@ -85,3 +85,15 @@ Smoke-test: konkurs yarating → kanaldagi postni boshqa chatga forward qiling �
 - **Admin menyusi:** `guard.loop` ishga tushganda barcha ma'lum guruhlarda admin buyruqlarini qayta o'rnatadi.
 - **PRO:** 20 MB dan katta hujjat rad etiladi.
 - **Test izolyatsiyasi:** `test_community_ui` patch'ini `monkeypatch` bilan qaytariladigan qilindi.
+
+
+## community-9 — PUBG Esports 1/2/3-bosqichlari (2026-12-28)
+
+- `migrations.py` v5: esports tournament/team/member/invite/entry/waitlist/round/match/room/free-agent/event jadvallari, PTS ruleset versioning, OCR run va result audit. Faqat qo'shimcha jadvallar; eski `t_*` PTS jadvallari o'zgartirilmadi.
+- `esports_db.py`: tranzaksiyali Tournament Manager va Team Management servis qatlami. Status transition, jadval, format, slot limit, waitlist, check-in, no-show, round/match, room assignment, roster lock, invitation, Free Agent consent.
+- `esports.py`: `/esports` menyusi va team/tournament UI; `/jointeam`, `/join_tournament`, `/freeagent`, `/freeagents`, `/es_schedule`, `/es_checkin`, `/es_waitlist`, `/es_round`, `/es_match`, `/es_room`, `/es_noshow`.
+- `pts_quality.py`, `pro.py`, `result_service.py`: preview OCR sifat bahosi, AI/local/mixed source, tasdiqlangandan keyingi OCR run va maydon auditlari; qo'lda tahrirlar oldingi/yangi qiymat bilan yoziladi.
+- `ptsdb.save_ruleset`: legacy PTS reglamentlari versiyalanadi. `scope` ustuni esports tournament ID va eski PTS tournament ID to'qnashuvini oldini oladi.
+- Player Statistics mustaqil modul qilib qo'shilmadi; o'yinchilar jamoa rosterida.
+- Test: `python -m compileall -q .` muvaffaqiyatli; `python -m pytest -q --ignore=tests/test_auto_message.py` — 128 passed, 2 skipped. `python -m pytest -q` Telethon yo'qligi sabab `tests/test_auto_message.py` importida to'xtadi. Telethon o'rnatish internet cheklovi tufayli imkonsiz bo'ldi.
+- Hali jonli Telegram, AI provider va production DB bilan sinov o'tkazilmadi. `/esports` oqimi staging botda tekshirilishi kerak. `.envx` maxfiy kalitlar saqlashi mumkinligi sabab tayyor distributiv ZIPga kiritilmaydi; `.env.example` qoladi.

@@ -67,3 +67,12 @@ Yangi modullar: migrations, secure, perms, activity, notifier, botcfg, botinfo, 
 ## 7. Test holati (halol)
 - Yangi: 44 ta test (v17.2 `test_cmds` ham kiradi) (`python tests/run_all.py` yoki `python -m pytest -q`), hammasi o'tdi: migratsiya (haqiqiy v17 bazasi fixture'da), ro'yxatdan o'tish, middleware, profil, referal (kanaldan chiqish, 20 chegara, atomiklik), giveaway (limit, qatnashish, yakunlash, g'olib), huquqlar, Bot Editor, PRO placeholder.
 - Mening muhitimda `aiogram`, `pytest`, `rapidfuzz`, `cv2` o'rnatilmagan va tarmoq yo'q edi, shuning uchun: (a) Telegram qatlami soxta Message/Bot bilan sinaldi, **haqiqiy Telegram serverida sinalmadi**; (b) eski `test_pipeline.py` va `test_pro_flow.py` (OCR/PTS) bu yerda **ishga tushirib bo'lmadi** (ular v17 da ham shu sababli ishlamaydi). Ularning kodiga tegmadim (faqat `pts.py`/`pro.py` ga bitta `activity.log` qatori). Deploydan oldin o'zingizda: `pip install -r requirements.txt pytest && python -m pytest -q`.
+
+
+## community-9 — PUBG Esports Manager
+- `/esports`: yangi turnir va jamoa boshqaruvi.
+- Tournament Manager: Solo/Duo/Squad, map/schedule, registration/check-in/live/review/completed, waitlist, rounds/matches, room assignment.
+- Team Management: captain, asosiy tarkib va zaxira, taklif kodi, roster snapshot/lock, Free Agent qidiruvi.
+- OCR/PTS: sifat bahosi, source tracking, tasdiqlangan natija auditi va versiyalangan reglament.
+- Alohida Player Statistics moduli qo'shilmadi; o'yinchilar jamoa rosteri ichida boshqariladi.
+- Eski PTS/OCR/Top Fraggers va boshqa bot modullari saqlab qolindi.

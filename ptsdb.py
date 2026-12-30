@@ -288,6 +288,34 @@ def _rules(tid: int):
         return None
 
 
+def save_ruleset(tid: int, actor_id: int, rules: dict) -> int:
+    """Legacy PTS tournament reglamentini versionlab saqlaydi; eski reg_<tid> formati ham qoladi."""
+    import json
+    from esports_db import _validate_rules
+    _validate_rules(rules)
+    with getattr(conn, "lock", nullcontext()):
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            version = conn.execute("SELECT COALESCE(MAX(version),0)+1 FROM pts_rulesets WHERE scope='legacy' AND tournament_id=?",
+                                   (tid,)).fetchone()[0]
+            raw = json.dumps(rules, ensure_ascii=False, sort_keys=True)
+            conn.execute("INSERT INTO pts_rulesets(scope,tournament_id,version,rules_json,created_by) VALUES('legacy',?,?,?,?)",
+                         (tid, version, raw, actor_id))
+            conn.execute("INSERT INTO texts(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                         (f"reg_{tid}", raw))
+            conn.commit()
+            return version
+        except Exception:
+            conn.rollback()
+            raise
+
+
+def ruleset_history(tid: int, limit: int = 20):
+    return conn.execute("SELECT * FROM pts_rulesets WHERE scope='legacy' AND tournament_id=? ORDER BY version DESC LIMIT ?",
+                        (tid, max(1, min(int(limit), 100)))).fetchall()
+
+
 def standings_of(tid: int, upto: int | None = None):
     """Turnirning (tasdiqlangan o'yinlar bo'yicha) Overall Standings jadvali."""
     res = [dict(r) for r in all_results(tid)]

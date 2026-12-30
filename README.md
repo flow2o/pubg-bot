@@ -240,3 +240,21 @@ Cheklovlar (halol):
 tashkilotchi (host), 2 qatorli gradient sarlavha (turnir nomi), Week/Day, 5 ta nik + kill, pastda «MATCH 3/5».
 Shriftlar: `fonts/Anton-Regular.ttf`, `fonts/Montserrat-VF.ttf` (OFL) + rus/xitoy/fransuz uchun zaxira shriftlar. Eski navy dizayn: `style="navy"`.
 Qolipni almashtirish uchun shu nomdagi rasmni (2400×2455) almashtiring; koordinatalar `render_fraggers_poster` ichida.
+
+
+## 🏆 PUBG Esports Manager (yangi)
+
+Mavjud PTS/OCR funksiyalarini almashtirmasdan qo'shilgan modul: `/esports` buyrug'i orqali turnir va jamoa boshqaruvi.
+
+- Turnir: nom, Solo/Duo/Squad, xarita, boshlanish vaqti, ro'yxat muddati, maksimal slot, statuslar.
+- Turnir lifecycle: draft → registration → check-in → live → review → completed (bekor qilish ham audit qilinadi).
+- Kutish ro'yxati, check-in/no-show, round va match yaratish, room ID/parol va jamoa slotlarini biriktirish.
+- Jamoa: nom/tag/logo maydoni, kapitan, 4 kishilik asosiy tarkib, 2 tagacha zaxira, taklif kodi.
+- `/jointeam CODE PUBG_NICK` — taklif kodini qabul qilish.
+- `/join_tournament TOURNAMENT_ID TEAM_ID` — jamoani ochiq registration turniriga yozish.
+- `/freeagent NICK ROLE LANGUAGE [yes]` va `/freeagents [ROLE] [LANGUAGE]` — Free Agent katalogi; aloqa roziligi alohida saqlanadi.
+- `/es_schedule`, `/es_checkin`, `/es_waitlist`, `/es_round`, `/es_match`, `/es_room`, `/es_noshow` — tashkilotchi amallari.
+
+**O'yinchilar alohida Player Statistics moduli sifatida qo'shilmagan.** Ular faqat jamoa tarkibi/rosteri ichida boshqariladi. Eski PTS Top Fraggers oqimi mavjudligicha qoladi.
+
+Yangi sxema `migrations.py` dagi 5-migratsiya orqali qo'shiladi. Eski SQLite jadvallari o'chirilmaydi; migratsiya oldidan backup yaratiladi. PTS reglamentlari versiyalanadi, OCR tasdiqlashida sifat bahosi va field audit yozuvi saqlanadi.

@@ -52,6 +52,8 @@ import ocr
 import pro
 import pts
 import ptsdb
+import esports
+import esports_db
 import uptime
 import settings
 import slots
@@ -643,6 +645,7 @@ async def main():
         raise SystemExit("BOT_TOKEN topilmadi. .env faylga yozing.")
     db.init()          # eski jadvallar + versiyalangan migratsiyalar (avval zaxira nusxa olinadi)
     ptsdb.init()
+    esports_db.init()
     auto_message_db.init()   # AVTO XABAR jadvallari (mavjud baza o'chirilmaydi)
     for aid in ADMIN_IDS:
         db.set_role(aid, "admin")
@@ -698,6 +701,7 @@ async def main():
     dp.include_router(giveaway_ui.router)
     dp.include_router(ai.router)
     dp.include_router(pts.router)
+    dp.include_router(esports.router)
     dp.include_router(slots.router)
     dp.include_router(fix.router)
     dp.include_router(settings.router)
