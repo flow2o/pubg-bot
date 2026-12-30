@@ -199,3 +199,8 @@ MAPS ERA | MIR | RONDO | ERA
     assert len(names) == 15 and total == 22 and empty == 7
     assert names[0] == "IMPOT" and names[2] == "WND FEMILY"
     assert names[-1] == "Beznk Femli"
+
+
+def test_slot_parser_does_not_treat_plain_number_prefix_as_slot():
+    assert sp.parse_slots("1 2 - slotlarni ajratmasin\n2 3 - boshqa matn") == []
+    assert sp.parse_slots("1•IMPOT\n2•IMPUT\n3 - WND FEMILY") == ["IMPOT", "IMPUT", "WND FEMILY"]

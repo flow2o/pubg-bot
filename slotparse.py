@@ -2,7 +2,8 @@
 import re
 import unicodedata
 
-# Har xil format: "3 - Team", "10. Team", "5) Team", "[3] Team", "[3]Team", "3️⃣ Team", "3 Team".
+# Har xil format: "3 - Team", "10. Team", "5) Team", "[3] Team", "[3]Team", "3️⃣ Team".
+# Raqam va nom orasida faqat bo'sh joy bo'lsa, qator slot deb olinmaydi: "1 2 - slot".
 # Raqamdan oldingi emoji/qavs/belgilar e'tiborga olinmaydi. Sarlavha qatorlari (raqam bilan
 # boshlanmaydigan) slot hisoblanmaydi.
 _SLOT_LINE = re.compile(
@@ -10,7 +11,7 @@ _SLOT_LINE = re.compile(
         (\d{1,3})                          # slot raqami
         (?:[\uFE0F\u20E3]*\s*[\]\)\}\-–—.:|•·▪●]+   # ajratuvchi: ] ) - . : | yoki 3️⃣
           |[\uFE0F\u20E3]+                 # faqat 3️⃣
-          |\s+)                            # yoki oddiy bo'shliq: "3 Team"
+        )
         \s*(.*)$""",
     re.VERBOSE,
 )
