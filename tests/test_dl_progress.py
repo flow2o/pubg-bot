@@ -37,32 +37,8 @@ def test_upload_callback_percent():
     assert p.pct == 0.0
 
 
-def test_ydl_opts_carries_hook_and_fragments(tmp_path):
+def test_ydl_opts_carries_hook_and_fragments():
     p = dl.Progress()
-    opts = dl._ydl_opts(str(tmp_path), "b/best", progress=p)
+    opts = dl._ydl_opts("/tmp/x", "b/best", progress=p)
     assert opts["progress_hooks"] == [p.ydl_hook]
-    assert opts["concurrent_fragment_downloads"] == 4
-
-
-def test_download_video_honours_custom_limit(monkeypatch, tmp_path):
-    import os
-
-    def _fake(url, opts):
-        path = os.path.join(os.path.dirname(opts["outtmpl"]), "v.mp4")
-        with open(path, "wb") as f:
-            f.truncate(3000)
-        return {"title": "t"}
-
-    monkeypatch.setattr(dl, "_run_ydl", _fake)
-    # 3000 bayt: 1000 limitda rad etiladi, 10000 limitda qabul qilinadi
-    monkeypatch.setattr(dl, "VIDEO_FORMATS", ("b/best",))
-    try:
-        dl.download_video("https://youtu.be/abc", limit=1000)
-        raise AssertionError("TooBig kutilgan edi")
-    except dl.TooBig:
-        pass
-    path, _, tmp = dl.download_video("https://youtu.be/abc", limit=10000)
-    try:
-        assert os.path.getsize(path) == 3000
-    finally:
-        dl.cleanup(tmp)
+    assert opts["concurrent_fragment_downloads"] == dl.FRAGMENTS

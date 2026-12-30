@@ -7,7 +7,8 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir "yt-dlp[default,deno,curl-cffi]>=2026.7.4"  # YouTube JS va TikTok uchun
 COPY . .
 
 # bot.db va .session_key shu papkada saqlanadi (Render'da doimiy disk ulanadi)

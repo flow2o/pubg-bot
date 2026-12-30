@@ -82,3 +82,11 @@ Yangi modullar: migrations, secure, perms, activity, notifier, botcfg, botinfo, 
 - Slot natijasi bitta nusxalanadigan `<pre>` blokda, undan keyin nomlar soni, jami raqamlangan slotlar va bo'sh slotlar hisoboti bilan chiqadi.
 - Giveaway yaratish ustasi qisqartirildi: konkurs matni, majburiy obuna kanallari va tugash vaqti. Sovrin alohida so'ralmaydi, g'oliblar soni default 1.
 - Giveaway egasi boshqaruv menyusidan qo'lda yakunlashi mumkin; belgilangan vaqtda avtomatik yakunlash saqlanadi.
+
+## Video yuklash tizimi qayta yozildi (community-11)
+- Modullar: `dl.py` (dvigatel), `dl_meta.py` (link/sifat/caption/xato), `dl_queue.py` (navbat/cache/limit), `dl_ui.py` (Telegram).
+- Manbadagi eng yuqori sifat avtomatik; sifat tugmalari faqat haqiqiy formatlardan; jimgina pastga tushmaydi.
+- Asl caption (tarjimon unga tegmaydi), «📝 To'liq matn», MP3 audio, original musiqa nomi.
+- Navbat, bekor qilish, jonli progress, file_id cache, cooldown, SSRF himoyasi, tmp tozalash.
+- **Cheklov:** platformaning original musiqa FAYLINI alohida yuklab bo'lmaydi (faqat nomi/ijrochisi, agar berilsa).
+- **Sinalmagan:** haqiqiy yt-dlp, Telegram va Telethon bilan (testlar soxta ob'ektlarda).

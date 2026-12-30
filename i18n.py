@@ -51,7 +51,7 @@ def set_lang(uid: int, lang: str) -> None:
 
 
 def tr(text: str | None, lang: str) -> str | None:
-    if not text or lang == "uz" or lang not in _FWD:
+    if not text or lang == "uz" or lang not in _FWD or text.startswith("\u2063"):
         return text
     head, sep, tail = text.partition(PROTECT)
     for uz, other in _FWD[lang]:
