@@ -42,19 +42,12 @@ class GWE(StatesGroup):
     value = State()
 
 
-STEPS = ["title", "prize", "winners", "ends", "channel", "preview"]
-OPTIONAL = {"channel"}
+STEPS = ["post", "channels", "ends", "preview"]
+OPTIONAL = set()
 PROMPTS = {
-    "title": "1/5 · <b>Konkurs nomi</b>ni yozing.\nMasalan: «Haftalik PUBG konkursi».",
-    "prize": "2/5 · <b>Sovrin nima?</b>\nMasalan: «3 ta HOST SLOT», «100 UC», «Premium obuna».\n"
-             "<i>Sovrinni g'oliblarga tashkilotchi (siz) berasiz, bot bermaydi.</i>",
-    "winners": "3/5 · <b>Nechta g'olib</b> bo'ladi? Tugmani bosing yoki son yozing (1–100).",
-    "ends": "4/5 · <b>Konkurs qachon tugaydi?</b> Tugmani bosing yoki yozing: <code>31.12.2026 20:00</code> (Toshkent vaqti).",
-    "channel": "5/5 · <b>Konkurs qaysi kanalda o'tadi?</b>\n"
-               "Botni shu kanalga <b>administrator</b> qiling, so'ng kanal <b>@username</b>ini yuboring yoki kanaldan "
-               "biror postni <b>forward</b> qiling.\n"
-               "Post shu kanalga chiqadi va qatnashuvchilar shu kanalga obuna bo'lishi shart bo'ladi.\n\n"
-               "Kanal yo'q bo'lsa «⏭ O'tkazib yuborish»: post sizga yuboriladi, uni o'zingiz ulashasiz.",
+    "post": "📝 <b>Konkurs postini yuboring</b>\n\nTayyor matnni yozing. Rasm yoki video bilan ham yuborishingiz mumkin.",
+    "channels": "🔗 <b>Majburiy obuna kanallari</b>\n\nKanal @username yoki t.me havolasini yuboring. Bir nechta kanal qo'shishingiz mumkin. Bot har biriga administrator bo'lishi kerak.",
+    "ends": "⏰ <b>Konkurs qachon tugasin?</b>\nTugmani bosing yoki vaqtni yozing: <code>31.12.2026 20:00</code> (Toshkent vaqti).",
 }
 
 
@@ -113,11 +106,8 @@ async def ask(target: Message, state: FSMContext, step: str) -> None:
     extra = None
     if step == "channels":
         n = len(d.get("channels", []))
-        text = PROMPTS[step] + (f"\n\nQo'shilgan: {', '.join(escape(c['title']) for c in d['channels'])}" if n else "")
-        extra = [[ibtn("✅ Tugatish", "success", callback_data="nx:gwc:skip")]] if n else None
-    elif step == "winners":
-        text = PROMPTS[step]
-        extra = [[ibtn(str(n), callback_data=f"nx:gwc:win:{n}") for n in (1, 2, 3, 5, 10)]]
+        text = PROMPTS[step] + (f"\n\n✅ Qo'shilgan: {', '.join(escape(c['title']) for c in d['channels'])}" if n else "")
+        extra = [[ibtn("✅ Davom etish", "success", callback_data="nx:gwc:channels_done")]] if n else None
     elif step == "ends":
         text = PROMPTS[step]
         extra = [[ibtn("+1 soat", callback_data="nx:gwc:end:1h"), ibtn("+1 kun", callback_data="nx:gwc:end:1d")],
@@ -141,9 +131,10 @@ async def gw_new(cb: CallbackQuery, state: FSMContext):
         await cb.answer(gw.limit_block_text(), show_alert=True)
         return
     await state.clear()
-    await state.update_data(channels=[], button_text="🎁 Qatnashish", accepted=False)
+    await state.update_data(channels=[], button_text="🎁 Qatnashish", accepted=False, winners_count=1,
+                            prize="", title="Konkurs")
     await cb.answer()
-    await ask(cb.message, state, "title")
+    await ask(cb.message, state, "post")
 
 
 @router.callback_query(F.data == "nx:gwc:cancel")
@@ -300,7 +291,7 @@ async def in_channels(message: Message, state: FSMContext, bot: Bot):
     if len(chans) >= MAX_CHANNELS:
         await message.answer(f"Eng ko'pi {MAX_CHANNELS} ta kanal.")
         return
-    ch, err = await resolve_chat(message, bot, need_post=False)
+    ch, err = await resolve_chat(message, bot, need_post=True)
     if err:
         await message.answer(err)
         return
@@ -308,8 +299,23 @@ async def in_channels(message: Message, state: FSMContext, bot: Bot):
         await message.answer("Bu kanal allaqachon qo'shilgan.")
         return
     chans.append(ch)
-    await state.update_data(channels=chans)
+    updates = {"channels": chans}
+    if len(chans) == 1:
+        updates.update(publish_chat_id=ch["chat_id"], publish_chat_title=ch["title"])
+    await state.update_data(**updates)
     await ask(message, state, "channels")
+
+
+
+
+@router.callback_query(F.data == "nx:gwc:channels_done", _state_is("channels"))
+async def gwc_channels_done(cb: CallbackQuery, state: FSMContext):
+    d = await state.get_data()
+    if not d.get("channels"):
+        await cb.answer("Kamida bitta obuna kanalini kiriting.", show_alert=True)
+        return
+    await cb.answer()
+    await next_step(cb.message, state, "channels")
 
 
 @router.message(_state_is("chat"))
@@ -394,9 +400,13 @@ async def in_button(message: Message, state: FSMContext):
 
 
 def draft_gw(d: dict, uid: int) -> dict:
-    return {"owner_id": uid, "title": d.get("title", ""), "description": d.get("description", ""), "prize": d.get("prize", ""),
-            "post_text": d.get("post_text", ""), "winners_count": d.get("winners_count", 1), "ends_at": d.get("ends_at"),
-            "button_text": d.get("button_text", "🎁 Qatnashish")}
+    post = d.get("post_text", "").strip()
+    title = next((line.strip(" #🎁\t") for line in post.splitlines() if line.strip()), "Konkurs")[:100]
+    return {"owner_id": uid, "title": title, "description": d.get("description", ""), "prize": d.get("prize", ""),
+            "post_text": post, "winners_count": 1, "ends_at": d.get("ends_at"),
+            "button_text": "🎁 Qatnashish", "channels": d.get("channels", []),
+            "publish_chat_id": d.get("publish_chat_id"), "publish_chat_title": d.get("publish_chat_title", ""),
+            "media_type": d.get("media_type", ""), "media_file_id": d.get("media_file_id", "")}
 
 
 async def show_preview(target: Message, state: FSMContext) -> None:
@@ -456,7 +466,7 @@ async def gwc_publish(cb: CallbackQuery, state: FSMContext, bot: Bot):
     if not d.get("accepted"):
         await cb.answer("Avval qoidalarni qabul qiling.", show_alert=True)
         return
-    ok, msg, gid = gw.create(uid, d, admin_bypass=is_admin(uid))
+    ok, msg, gid = gw.create(uid, draft_gw(d, uid), admin_bypass=is_admin(uid))
     if not ok:
         await cb.answer(msg[:190], show_alert=True)
         return

@@ -8,7 +8,7 @@ import unicodedata
 _SLOT_LINE = re.compile(
     r"""^[^\w\n]*                          # boshidagi emoji / belgilar / "["
         (\d{1,3})                          # slot raqami
-        (?:[\uFE0F\u20E3]*\s*[\]\)\}\-–—.:|]+   # ajratuvchi: ] ) - . : | yoki 3️⃣
+        (?:[\uFE0F\u20E3]*\s*[\]\)\}\-–—.:|•·▪●]+   # ajratuvchi: ] ) - . : | yoki 3️⃣
           |[\uFE0F\u20E3]+                 # faqat 3️⃣
           |\s+)                            # yoki oddiy bo'shliq: "3 Team"
         \s*(.*)$""",
@@ -113,3 +113,25 @@ def parse_team_list(text: str, start: int = 3):
         if name:
             names.append(name)
     return [(start + i, n) for i, n in enumerate(names)], False
+
+
+def slot_report(text: str) -> tuple[list[str], int, int]:
+    """(jamoa nomlari, raqamlangan slotlar jami, bo'sh slotlar) hisobotini qaytaradi."""
+    names = parse_slots(text)
+    total = 0
+    named = 0
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if _TIME_LINE.match(line):
+            continue
+        m = _SLOT_LINE.match(line)
+        if not m:
+            continue
+        raw_name = strip_tag(m.group(2).strip())
+        cleaned = clean_name(raw_name)
+        if _RESERVED.match(cleaned):
+            continue
+        total += 1
+        if cleaned:
+            named += 1
+    return names, total, max(0, total - named)

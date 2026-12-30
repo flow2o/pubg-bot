@@ -300,6 +300,9 @@ def layout() -> list[list[str]]:
         raw = [r for r in raw if r]
         set_raw("menu_layout", json.dumps(raw), None, record=False)
         set_raw("cfg:hide_scrims_freeagents_v1", "1", None, record=False)
+    # Yashirin bo'limlar eski saqlangan layoutdan ham qayta chiqib qolmasin.
+    raw = [[k for k in r if k != "scrims"] for r in raw]
+    raw = [r for r in raw if r]
     seen, rows = set(), []
     known = set(BUTTONS) | {"c:" + i for i in customs()}
     for row in raw:

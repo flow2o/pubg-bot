@@ -111,42 +111,19 @@ def test_screenshot_rez_open_by_default_and_admin_toggle():
     assert pts.pro_allowed(plain)
 
 
-async def test_giveaway_wizard_is_five_questions():
+async def test_giveaway_wizard_is_simplified():
     owner = mk(role="admin")
     st = FState(data={"channels": [], "button_text": "🎁 Qatnashish", "accepted": False})
     m = FM(owner, text="x")
-    assert gu.STEPS == ["title", "prize", "winners", "ends", "channel", "preview"]
-    await gu.ask(m, st, "title")
-    assert "1/5" in m.sent[-1][0]
-    m.text = "Haftalik konkurs"
-    await gu.in_title(m, st)
-    assert "2/5" in m.sent[-1][0]
-    m.text = "3 ta HOST SLOT"
-    await gu.in_prize(m, st)
-    assert "3/5" in m.sent[-1][0] and "5" in flat(m.sent[-1][1])           # tezkor tugmalar 1,2,3,5,10
-    m.text = "2"
-    await gu.in_winners(m, st)
-    assert "4/5" in m.sent[-1][0] and "+1 kun" in flat(m.sent[-1][1])
-    await st.update_data(ends_at=fut(days=1))
-    await gu.next_step(m, st, "ends")
-    assert "5/5" in m.sent[-1][0] and "⏭ O'tkazib yuborish" in flat(m.sent[-1][1])
-
-    class CB:
-        data = "nx:gwc:skip"
-        message = m
-        from_user = m.from_user
-
-        async def answer(self, *a, **k):
-            pass
-
-    await gu.gwc_skip(CB(), st)
-    # preview: bitta «E'lon qilish» tugmasi, qoidalarni alohida qabul qilish shart emas
-    last = [x for x in m.sent if x[1] is not None and hasattr(x[1], "inline_keyboard")][-1]
-    assert flat(last[1])[0] == "🚀 E'lon qilish" and "Qoidalarni qabul" not in " ".join(flat(last[1]))
+    assert gu.STEPS == ["post", "channels", "ends", "preview"]
+    await gu.ask(m, st, "post")
+    assert "Konkurs postini yuboring" in m.sent[-1][0]
+    m.text = "🎁 PUBG konkursi\n100 UC yutuq"
+    await gu.in_post(m, st)
+    assert "Majburiy obuna kanallari" in m.sent[-1][0]
     d = await st.get_data()
-    assert d["accepted"] is True and d["winners_count"] == 2 and d["title"] == "Haftalik konkurs"
-    ok, msg, gid = gw.create(owner, d, admin_bypass=True)
-    assert ok, msg
-    g = gw.get(gid)
-    assert g["prize"] == "3 ta HOST SLOT" and g["winners_count"] == 2 and g["publish_chat_id"] is None
-    assert gw.channels(gid) == []
+    draft = gu.draft_gw(d, owner)
+    assert draft["title"] == "PUBG konkursi"
+    assert draft["prize"] == "" and draft["winners_count"] == 1
+    await gu.ask(m, st, "ends")
+    assert "+1 kun" in flat(m.sent[-1][1])

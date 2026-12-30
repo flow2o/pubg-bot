@@ -76,3 +76,9 @@ Yangi modullar: migrations, secure, perms, activity, notifier, botcfg, botinfo, 
 - OCR/PTS: sifat bahosi, source tracking, tasdiqlangan natija auditi va versiyalangan reglament.
 - Alohida Player Statistics moduli qo'shilmadi; o'yinchilar jamoa rosteri ichida boshqariladi.
 - Eski PTS/OCR/Top Fraggers va boshqa bot modullari saqlab qolindi.
+
+## Slot parser va Giveaway soddalashtirish
+- Slot parser `1•TEAM`, `2•TEAM`, `3•TEAM @username` kabi bullet formatlarini taniydi; bo'sh slotlar nomlar ro'yxatiga kiritilmaydi.
+- Slot natijasi bitta nusxalanadigan `<pre>` blokda, undan keyin nomlar soni, jami raqamlangan slotlar va bo'sh slotlar hisoboti bilan chiqadi.
+- Giveaway yaratish ustasi qisqartirildi: konkurs matni, majburiy obuna kanallari va tugash vaqti. Sovrin alohida so'ralmaydi, g'oliblar soni default 1.
+- Giveaway egasi boshqaruv menyusidan qo'lda yakunlashi mumkin; belgilangan vaqtda avtomatik yakunlash saqlanadi.

@@ -95,8 +95,8 @@ def active_count(uid: int) -> int:
 def validate_new(d: dict, now: datetime | None = None) -> str | None:
     if not (d.get("title") or "").strip() or len(d["title"]) > 100:
         return "Konkurs nomi 1-100 belgi bo'lsin."
-    if not (d.get("prize") or "").strip() or len(d["prize"]) > 200:
-        return "Sovrin matni 1-200 belgi bo'lsin."
+    if len(d.get("prize") or "") > 200:
+        return "Sovrin matni 200 belgidan oshmasin."
     if not 1 <= int(d.get("winners_count", 0)) <= 100:
         return "G'oliblar soni 1-100 oralig'ida bo'lsin."
     ends = d.get("ends_at")
@@ -439,11 +439,9 @@ def render_post(g, chans, joined: int | None = None, finished: bool = False) -> 
         head = f"<b>🎁 {escape(g['title'])}</b>"
         if g["description"]:
             head += f"\n\n{escape(g['description'])}"
-    lines = [
-        "",
-        f"🏆 <b>Sovrin:</b> {escape(g['prize'])}",
-        f"⏰ <b>Tugaydi:</b> {fmt_local(g['ends_at'])}",
-    ]
+    lines = ["", f"⏰ <b>Tugaydi:</b> {fmt_local(g['ends_at'])}"]
+    if (g["prize"] or "").strip():
+        lines.insert(1, f"🏆 <b>Sovrin:</b> {escape(g['prize'])}")
     if chans:
         lines.append("📢 <b>Shart:</b> " + ", ".join(f"<a href=\"{escape(c['url'])}\">{escape(c['title'])}</a>" for c in chans)
                      + " kanaliga obuna")

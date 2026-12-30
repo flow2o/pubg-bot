@@ -166,3 +166,36 @@ def test_admin_stats_screens_render():
     t3, kb3 = ccu.chat_view(-100)
     assert "Test" in t3 and "Bugun" in t3
     assert "CHATCLEANER" in ccu.HELP and "/newphoto" in ccu.HELP
+
+
+def test_bullet_slot_format_and_sample_roster():
+    raw = """AYDUZA SCRIMS S3
+PRIZE POOL : 500.000 UZS
+ETAP 1/2 PRAXOD TOP 3
+MAPS ERA | MIR | RONDO | ERA
+1•IMPOT
+2•IMPUT
+3•WND FEMILY @Xamzayev_78
+4•75-TEAM @sardor_9229
+5•Eleven TeaM @TGzenitsu
+6•Uztality @ZARIPOVov
+7•мега теам @bonno69
+8•orgEASPORT @Majidovic_13
+9•мх7 @ernaev_07
+10•Im jamosi @sama_ntoy
+11•Nongshim red force @ns_soez
+12•Qaraken @urallbaevv
+13•UFO
+14•Xxx team @Frdavs_JR
+15•Beznk Femli @ozodbek_799
+16•
+17•
+18•
+19•
+20•
+21•
+22•"""
+    names, total, empty = sp.slot_report(raw)
+    assert len(names) == 15 and total == 22 and empty == 7
+    assert names[0] == "IMPOT" and names[2] == "WND FEMILY"
+    assert names[-1] == "Beznk Femli"

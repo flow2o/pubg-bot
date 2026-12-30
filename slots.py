@@ -8,7 +8,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message
 
 from common import BTN_BACK, BTN_SLOTS, MENU_TEXTS, HostOnly, main_kb, slots_kb
-from slotparse import parse_slots
+from slotparse import slot_report
 
 router = Router()
 router.message.filter(HostOnly())
@@ -57,7 +57,7 @@ async def slots_back(message: Message, state: FSMContext):
     (F.text & ~F.text.in_(MENU_TEXTS) & ~F.text.startswith("/")) | F.caption,
 )
 async def slots_got_text(message: Message):
-    names = parse_slots(message.text or message.caption or "")
+    names, total_slots, empty_slots = slot_report(message.text or message.caption or "")
     if not names:
         await message.answer(
             "Slot nomlari topilmadi. Har bir jamoa qatori raqam bilan boshlanishi kerak, masalan: "
@@ -65,5 +65,9 @@ async def slots_got_text(message: Message):
         )
         return
     # <pre> ichida: bir bosishda nusxalanadi, nusxada ortiqcha belgi bo'lmaydi
+    # Bitta nusxalanadigan blok; katta ro'yxatlarda Telegram limitidan oshmasligi uchun bo'linadi.
     for chunk in _chunks(names):
         await message.answer("<pre>" + escape("\n".join(chunk)) + "</pre>")
+    await message.answer(
+        f"✅ Ajratilgan slotlar: <b>{len(names)} ta</b>"
+    )

@@ -384,7 +384,8 @@ def test_giveaway_create_weekly_limit_and_reset():
 def test_giveaway_validation():
     u = mk()
     assert not gw.create(u, gdata(title=""))[0]
-    assert not gw.create(u, gdata(prize=" "))[0]
+    # Sovrin matni endi majburiy emas; konkurs post matnida yozilishi mumkin.
+    assert gw.validate_new(gdata(prize=" ")) is None
     assert not gw.create(u, gdata(winners_count=0))[0]
     assert not gw.create(u, gdata(ends_at=fut(minutes=1)))[0]
     assert not gw.create(u, gdata(ends_at=fut(days=90)))[0]
