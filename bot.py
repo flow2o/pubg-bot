@@ -38,6 +38,7 @@ import botinfo
 import giveaway_ui
 import guide
 import menu_ui
+import mn_bot
 import notifier
 import referral_ui
 import reg_ui
@@ -697,6 +698,7 @@ async def main():
     dp.include_router(chatcleaner.router)       # /newphoto, bot admin bo'lganda rasm
     dp.include_router(chatcleaner_ui.router)    # admin: CHATCLEANER statistikasi
     dp.include_router(groupmgr_ui.router)       # GROUP MANAGE: hamma uchun tushuntirish + «Admin qilish»
+    dp.include_router(mn_bot.router)     # /maqsad: Mini App (faqat adminlar)
     dp.include_router(sub.router)
     dp.include_router(reg_ui.router)       # telefon raqami (Contact)
     dp.include_router(auto_message_ui.router)       # AVTO XABAR (faqat ruxsatli adminlar)
@@ -723,6 +725,7 @@ async def main():
     dp.include_router(guide.router)
     dp.include_router(dl_ui.router)       # link yuborilsa video/musiqa; oxirgi — boshqa handlerlarni buzmaydi
     web_runner = await keepalive.start()          # Render uxlamasligi uchun (faqat PORT bo'lsa)
+    await mn_bot.setup(bot)                      # adminlarga Mini App menyu tugmasi
     backup_task = asyncio.create_task(backup.loop(bot))
     uptime_task = asyncio.create_task(uptime.loop(bot))
     auto_task = asyncio.create_task(auto_message_scheduler.loop(bot))   # AVTO XABAR jadvali

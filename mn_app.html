@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Maqsad Nazoratchisi</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#090b0e;--card:#10161c;--hi:#17212b;--fg:#e8eef2;--mut:#8d9ca8;--g:#2bff9a;--b:#27c8ff;--warn:#d9a441;--bad:#e15d64;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:560px;margin:auto;padding:calc(16px + env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom))}
+h1{font-size:28px;margin:0 0 16px}h2{font-size:18px;margin:24px 0 8px}
+.mut{color:var(--mut);font-size:14px}
+.card{background:var(--card);border:1px solid var(--hi);border-radius:16px;padding:16px;margin-bottom:12px;overflow-wrap:anywhere}
+.hero{border-color:#27c8ff66;box-shadow:0 0 24px #27c8ff26}
+.big{font-size:34px;font-weight:800;color:var(--g);text-shadow:0 0 16px #2bff9a80}
+.bar{height:8px;background:var(--hi);border-radius:8px;margin:8px 0}
+.bar i{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,var(--g),var(--b));box-shadow:0 0 12px #2bff9a80;transition:width .25s}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center}.row>*{min-width:0}
+input,select,textarea,button{font:inherit;min-height:48px;border-radius:12px;border:1px solid var(--hi);background:var(--hi);color:var(--fg);padding:8px 12px;width:100%}
+input,select,textarea{margin-bottom:8px}
+button{cursor:pointer;width:auto;font-weight:600}
+button.p{background:linear-gradient(90deg,var(--g),var(--b));color:#04120d;border:0;width:100%}
+button.ghost{background:none;color:var(--mut)}button:disabled{opacity:.5}
+:focus-visible{outline:2px solid var(--b);outline-offset:2px}
+.owed{border:1px solid var(--warn);border-radius:12px;padding:12px;margin-top:8px;color:var(--warn)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#0d1217f2;border-top:1px solid var(--hi);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;background:none;color:var(--mut);border-radius:0;padding:8px 2px;font-size:14px}
+nav button[aria-current]{color:var(--g);text-shadow:0 0 12px #2bff9a}
+.msg{white-space:pre-wrap}.me{margin-left:40px;border-color:var(--b)}
+#err{color:var(--bad);position:sticky;top:8px;background:var(--bg)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<div id="err" role="alert"></div>
+<div id="view"><p class="mut">Yuklanmoqda…</p></div>
+</main>
+<nav id="nav"></nav>
+<script>
+const tg = window.Telegram?.WebApp;
+tg?.ready(); tg?.expand();
+const $ = id => document.getElementById(id);
+function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(Boolean)); return e; }
+const NAMES = {day:'Kunlik', week:'Haftalik', month:'Oylik', year:'Yillik', dream:'Orzular'};
+let data = null, tab = 'today', period = 'day', open = null, chat = [], busy = false;
+
+async function api(body) {
+  const r = await fetch('/api/mn', {method:'POST', headers:{'Content-Type':'application/json','X-Init-Data':tg?.initData || ''}, body:JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Server javob bermadi');
+  return j;
+}
+async function send(body) {
+  if (busy) return false;
+  busy = true; $('err').textContent = '';
+  try { data = await api(body); open = null; render(); tg?.HapticFeedback?.impactOccurred('light'); return true; }
+  catch (e) { $('err').textContent = e.message; return false; }
+  finally { busy = false; }
+}
+
+function bar(p) { const i = el('i'); i.style.width = p + '%'; return el('div', {className:'bar'}, i); }
+function field(label, props = {}, tag = 'input') { const f = el(tag, {placeholder:label, ...props}); f.setAttribute('aria-label', label); return f; }
+
+function goalCard(g) {
+  const c = el('div', {className:'card'},
+    el('div', {className:'row'}, el('strong', {textContent:g.title}), el('span', {textContent:g.percent + '%'})),
+    bar(g.percent),
+    el('div', {className:'mut', textContent:`${NAMES[g.period]}: ${g.done} / ${g.target} ${g.unit}`}));
+  if (g.owed) {
+    const note = field('Jazoni qanday bajardingiz?', {maxLength:300});
+    const b = el('button', {textContent:'Jazoni bajardim'});
+    b.onclick = () => send({action:'paid', id:g.id, key:g.owed, note:note.value});
+    c.append(el('div', {className:'owed'}, el('div', {textContent:`Bajarilmadi (${g.owed}). Jazo: ${g.penalty}`}), note, b));
+  }
+  if (open === g.id) {
+    const n = field('Miqdor', {type:'number', min:1, value:Math.max(1, g.target - g.done)});
+    const note = field('Isbot: nima qildingiz?', {maxLength:300, rows:2}, 'textarea');
+    const ok = el('button', {className:'p', textContent:'Tasdiqlash'});
+    ok.onclick = () => send({action:'log', id:g.id, amount:n.value, note:note.value});
+    const del = el('button', {className:'ghost', textContent:"Maqsadni o'chirish"});
+    del.onclick = () => { if (del.textContent.startsWith('Rostdan')) send({action:'delete', id:g.id}); else del.textContent = "Rostdan o'chirilsinmi?"; };
+    c.append(n, note, ok, del);
+  } else {
+    const b = el('button', {textContent: g.percent >= 100 ? '✓ Bajarildi' : 'Isbot yuborish'});
+    b.style.marginTop = '8px';
+    b.onclick = () => { open = g.id; render(); };
+    c.append(b);
+  }
+  return c;
+}
+
+let clock = null;
+function tick() {
+  if (!clock) return;
+  const a = new Date(2027,0,1), b = new Date(2028,0,1), now = Date.now();
+  const p = Math.min(1, Math.max(0, (now - a) / (b - a)));
+  const s = Math.max(0, Math.floor((b - Math.max(now, a)) / 1000)), z = n => String(n).padStart(2, '0');
+  clock.left.textContent = `${Math.floor(s/86400)} kun ${z(Math.floor(s%86400/3600))}:${z(Math.floor(s%3600/60))}:${z(s%60)}`;
+  clock.pct.textContent = `O'tdi ${(p*100).toFixed(5)}% · Qoldi ${((1-p)*100).toFixed(5)}%`;
+  clock.fill.style.width = p*100 + '%';
+}
+
+const views = {
+  today() {
+    const left = el('div', {className:'big'}), pct = el('div', {className:'mut'}), b = bar(0);
+    clock = {left, pct, fill:b.firstChild};
+    const days = data.goals.filter(g => g.period === 'day');
+    const avg = days.length ? Math.floor(days.reduce((s, g) => s + g.percent, 0) / days.length) : 0;
+    const owed = data.goals.filter(g => g.owed && g.period !== 'day');
+    return [
+      el('div', {className:'mut', textContent:"Kechagidan yaxshiroq bo'l. Taslim bo'lma."}),
+      el('h1', {textContent:'Bugun'}),
+      el('div', {className:'card hero'}, el('div', {className:'mut', textContent:'2027-yil tugashiga'}), left, b, pct),
+      el('div', {className:'card'}, el('div', {className:'row'}, el('strong', {textContent:'Bugungi natija'}), el('span', {textContent:avg + '%'})), bar(avg)),
+      ...days.map(goalCard), ...owed.map(goalCard),
+      !days.length && el('p', {className:'mut', textContent:"Kunlik vazifa yo'q. «Maqsadlar» bo'limida qo'shing."})
+    ];
+  },
+  goals() {
+    const tabs = el('div', {className:'row'});
+    tabs.style.cssText = 'flex-wrap:wrap;justify-content:flex-start;margin-bottom:12px';
+    for (const k in NAMES) { const b = el('button', {textContent:NAMES[k], className:k === period ? 'p' : ''}); b.style.width = 'auto'; b.onclick = () => { period = k; open = null; render(); }; tabs.append(b); }
+    const title = field(period === 'dream' ? 'Orzu' : 'Maqsad nomi', {maxLength:120, required:true});
+    const target = field('Nishon (son)', {type:'number', min:1, value:1, required:true});
+    const unit = field('Birlik: daqiqa, bet, marta', {maxLength:20});
+    const pen = field('Jazo (foydali ish, ixtiyoriy)', {maxLength:120});
+    const f = el('form', {className:'card'}, title, target, unit, (period === 'day' || period === 'week' || period === 'month') && pen, el('button', {className:'p', textContent:"Qo'shish"}));
+    f.onsubmit = e => { e.preventDefault(); send({action:'add', period, title:title.value, target:target.value, unit:unit.value, penalty:pen.value}); };
+    const list = data.goals.filter(g => g.period === period);
+    return [el('h1', {textContent:'Maqsadlar'}), tabs, ...list.map(goalCard), el('h2', {textContent:'Yangi'}), f];
+  },
+  coach() {
+    const input = field('Xabar yozing', {maxLength:1000});
+    const btn = el('button', {className:'p', textContent:'Yuborish'});
+    const f = el('form', {}, input, btn);
+    const ask = async text => {
+      if (!text.trim() || busy) return;
+      busy = true; $('err').textContent = ''; chat.push({role:'user', content:text}); render();
+      try { chat.push({role:'assistant', content:(await api({action:'chat', history:chat})).reply}); }
+      catch (e) { chat.pop(); $('err').textContent = e.message; }
+      busy = false; if (tab === 'coach') render();
+    };
+    f.onsubmit = e => { e.preventDefault(); ask(input.value); };
+    btn.disabled = busy;
+    const quick = el('button', {textContent:'Bugungi holatimni tahlil qil'}); quick.onclick = () => ask(quick.textContent);
+    return [el('h1', {textContent:'AI murabbiy'}), el('p', {className:'mut', textContent:'Faqat maqsadlaringiz haqida gaplashadi.'}), quick,
+      el('div', {}, ...chat.map(m => el('div', {className:'card msg' + (m.role === 'user' ? ' me' : ''), textContent:m.content}))),
+      busy && el('p', {className:'mut', textContent:"O'ylayapti…"}), f];
+  },
+  stats() {
+    return [el('h1', {textContent:'Hisobot'}),
+      el('div', {className:'card'}, el('strong', {textContent:"Oxirgi 7 kun (kunlik vazifalar)"}), ...data.week.flatMap(d => [el('div', {className:'row mut'}, el('span', {textContent:d.day}), el('span', {textContent:d.percent + '%'})), bar(d.percent)])),
+      el('h2', {textContent:'Isbotlar'}),
+      ...data.proofs.map(p => el('div', {className:'card'}, el('div', {textContent:`${p.title}: ${p.amount}`}), el('div', {className:'mut', textContent:`${p.day} · ${p.note}`}))),
+      !data.proofs.length && el('p', {className:'mut', textContent:"Hali isbot yo'q."})];
+  }
+};
+const TABS = {today:'Bugun', goals:'Maqsadlar', coach:'Murabbiy', stats:'Hisobot'};
+function render() {
+  if (!data) return;
+  clock = null;
+  $('view').replaceChildren(...views[tab]().filter(Boolean));
+  tick();
+  $('nav').replaceChildren(...Object.entries(TABS).map(([k, v]) => {
+    const b = el('button', {textContent:v}); if (k === tab) b.setAttribute('aria-current', 'page');
+    b.onclick = () => { tab = k; open = null; $('err').textContent = ''; render(); window.scrollTo(0, 0); };
+    return b;
+  }));
+}
+setInterval(tick, 1000);
+send({action:'state'}).then(ok => { if (!ok) $('view').replaceChildren(); });
+</script>
+</body>
+</html>

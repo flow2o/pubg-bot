@@ -35,6 +35,8 @@ async def start():
     app = web.Application()
     app.router.add_get("/", _ok)
     app.router.add_get("/health", _health)
+    import mn_web  # Mini App (faqat adminlar)
+    mn_web.register(app)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", port).start()
