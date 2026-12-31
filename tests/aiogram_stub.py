@@ -23,6 +23,7 @@ def _aiohttp_stub():
     m.ClientSession = lambda *a, **k: _Sess()
     m.ClientTimeout = lambda *a, **k: None
     m.ClientError = type("ClientError", (Exception,), {})
+    m.web = types.SimpleNamespace(Request=object, Response=lambda *a, **k: k)
     sys.modules["aiohttp"] = m
 
 
@@ -87,7 +88,7 @@ def install():
 
     types_ns = {n: _Obj for n in ("CallbackQuery", "InlineKeyboardMarkup", "InlineKeyboardButton", "KeyboardButton",
                                   "Message", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "CopyTextButton",
-                                  "BufferedInputFile", "InputMediaPhoto", "BotCommand", "FSInputFile", "User", "Chat",
+                                  "BufferedInputFile", "InputMediaPhoto", "InputMediaDocument", "BotCommand", "FSInputFile", "User", "Chat",
                                   "BotCommandScopeChat", "BotCommandScopeDefault", "BotCommandScopeAllChatAdministrators", "ChatMemberUpdated", "InlineQuery", "InlineQueryResultArticle",
                                   "InputTextMessageContent", "ReplyKeyboardMarkup", "WebAppInfo", "Update", "LinkPreviewOptions", "MessageEntity")}
     mod("aiogram", BaseMiddleware=object, F=MagicMock(), Router=Router, Bot=_Obj, Dispatcher=_Obj)

@@ -25,3 +25,7 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: FRAGMENT_API_KEY
+        sync: false
+      - key: DL_STORE_CHAT_ID
+        sync: false

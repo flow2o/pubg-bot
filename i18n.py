@@ -30,6 +30,11 @@ for _row in T:
             _REV.setdefault(_row[_i], _row[0])
 
 
+def reset_cache() -> None:
+    """Baza tiklangandan keyin eski til tanlovi xotirada qolmasin."""
+    _cache.clear()
+
+
 def lang_of(uid: int | None) -> str:
     if not uid:
         return "uz"

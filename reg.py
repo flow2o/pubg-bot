@@ -16,6 +16,7 @@ import botcfg
 import db
 import migrations
 import secure
+import v13_schema
 from common import is_admin
 
 
@@ -72,6 +73,7 @@ def register_phone(uid: int, raw_phone: str) -> tuple[str, str]:
     h = secure.phone_hash(phone)
     enc = secure.encrypt(phone)
     first = False
+    v13_schema.ensure()
     with migrations.tx(db.conn):
         row = db.conn.execute("SELECT user_id FROM phone_verifications WHERE phone_hash=?", (h,)).fetchone()
         if row and row["user_id"] != uid:
@@ -89,6 +91,7 @@ def register_phone(uid: int, raw_phone: str) -> tuple[str, str]:
                 "UPDATE users SET phone_verified=1, registered_at=COALESCE(registered_at, CURRENT_TIMESTAMP) WHERE id=?",
                 (uid,))
             db.conn.execute("INSERT OR IGNORE INTO profiles(user_id) VALUES(?)", (uid,))
+            db.conn.execute("INSERT OR IGNORE INTO v13_phone_history(phone_hash,user_id) VALUES(?,?)", (h, uid))
             first = not was
             result = "ok"
     if result == "ok":

@@ -14,7 +14,9 @@ import botcfg
 import db
 import notifier
 import perms
+import v13_schema
 
+HOURLY_LIMIT = 30
 LEFT_MSG = ("Siz taklif qilgan foydalanuvchilardan biri majburiy kanalni tark etdi. "
             "Shu sababli referalingiz bekor qilindi.")
 
@@ -38,20 +40,64 @@ def register_invite(referrer_id: int, referred_id: int, username: str | None, is
     """Havola orqali kelgan YANGI foydalanuvchini yozadi. Eski foydalanuvchi yoki o'zini taklif qilish hisobga olinmaydi."""
     if not is_new_user or referrer_id == referred_id:
         return False
+    v13_schema.ensure()
     ref = db.conn.execute("SELECT id, banned FROM users WHERE id=?", (referrer_id,)).fetchone()
     if not ref or ref["banned"]:
+        return False
+    # o'zaro taklif (A<->B) hisobga olinmaydi
+    if db.conn.execute("SELECT 1 FROM referrals WHERE referrer_id=? AND referred_id=?",
+                       (referred_id, referrer_id)).fetchone():
         return False
     cur = db.conn.execute(
         "INSERT OR IGNORE INTO referrals(referrer_id, referred_id, username) VALUES(?, ?, ?)",
         (referrer_id, referred_id, username))
     if cur.rowcount:
         _event(cur.lastrowid, "invited")
+        recent = db.conn.execute("SELECT COUNT(*) FROM referrals WHERE referrer_id=? "
+                                 "AND invited_at>=datetime('now','-1 hour')", (referrer_id,)).fetchone()[0]
+        if recent > botcfg.cfg_int("referral_hourly_limit", HOURLY_LIMIT):
+            db.conn.execute("INSERT OR IGNORE INTO v13_referral_flags(referral_id,reason) VALUES(?,?)",
+                            (cur.lastrowid, "soatlik limitdan ko'p taklif"))
+            _event(cur.lastrowid, "flagged", "velocity")
     db.conn.commit()
     return bool(cur.rowcount)
 
 
 def get_by_referred(uid: int):
     return db.conn.execute("SELECT * FROM referrals WHERE referred_id=?", (uid,)).fetchone()
+
+
+def _phone_reused(uid: int) -> bool:
+    """Shu akkaunt raqami ilgari boshqa akkauntda ishlatilganmi (ajratib qayta ulash hiylasi)."""
+    return bool(db.conn.execute(
+        "SELECT 1 FROM v13_phone_history a JOIN v13_phone_history b ON a.phone_hash=b.phone_hash AND a.user_id!=b.user_id "
+        "WHERE a.user_id=?", (uid,)).fetchone())
+
+
+def flag_of(rid: int) -> str:
+    v13_schema.ensure()
+    row = db.conn.execute("SELECT reason FROM v13_referral_flags WHERE referral_id=?", (rid,)).fetchone()
+    return row["reason"] if row else ""
+
+
+def ledger(uid: int, limit: int = 15):
+    v13_schema.ensure()
+    return db.conn.execute("SELECT * FROM v13_bonus_ledger WHERE user_id=? ORDER BY id DESC LIMIT ?",
+                           (uid, limit)).fetchall()
+
+
+def ledger_balance(uid: int) -> int:
+    v13_schema.ensure()
+    return db.conn.execute("SELECT COALESCE(SUM(delta),0) FROM v13_bonus_ledger WHERE user_id=?", (uid,)).fetchone()[0]
+
+
+def request_reward(uid: int, tier_id: int) -> bool:
+    """Bir mukofot uchun so'rov kuniga bir marta adminlarga boradi."""
+    v13_schema.ensure()
+    n = db.conn.execute("INSERT OR IGNORE INTO v13_reward_requests(user_id,tier_id,day) VALUES(?,?,date('now'))",
+                        (uid, tier_id)).rowcount
+    db.conn.commit()
+    return bool(n)
 
 
 def _make_valid(r, detail: str = "") -> None:
@@ -62,6 +108,7 @@ def _make_valid(r, detail: str = "") -> None:
 
 def on_registered(uid: int) -> None:
     """Taklif qilingan odam telefon raqami orqali ro'yxatdan o'tdi."""
+    v13_schema.ensure()
     r = get_by_referred(uid)
     if not r:
         return
@@ -74,6 +121,17 @@ def on_registered(uid: int) -> None:
 
 
 def _validate(r) -> None:
+    v13_schema.ensure()
+    if _phone_reused(r["referred_id"]):
+        db.conn.execute("UPDATE referrals SET status='cancelled', cancel_kind='fraud', cancel_reason=?, "
+                        "cancelled_at=CURRENT_TIMESTAMP WHERE id=?", ("takroriy telefon raqami", r["id"]))
+        _event(r["id"], "fraud", "phone_reused")
+        db.conn.commit()
+        return
+    if flag_of(r["id"]):
+        _event(r["id"], "held", "admin tekshiruvi kutilmoqda")
+        db.conn.commit()
+        return
     _make_valid(r, "ro'yxatdan o'tgan va obuna tasdiqlangan")
     db.conn.commit()
     activity.log(r["referrer_id"], "referral_new", f"Taklif qilingan: {r['username'] or r['referred_id']}",
@@ -100,6 +158,7 @@ def on_sub_result(uid: int, missing_titles: list[str]) -> None:
 
 def set_sub_ok(uid: int) -> None:
     """Majburiy obuna TEKSHIRILDI va to'liq. Kutilayotgan referalni tasdiqlaydi, 'left' sababli bekor qilinganini tiklaydi."""
+    v13_schema.ensure()
     r = get_by_referred(uid)
     if not r:
         return
@@ -120,6 +179,7 @@ def set_sub_ok(uid: int) -> None:
 
 def set_left(uid: int, reason: str) -> bool:
     """Taklif qilingan odam majburiy kanaldan chiqdi yoki obuna yo'q. True: referal bekor qilindi."""
+    v13_schema.ensure()
     r = get_by_referred(uid)
     if not r:
         return False
@@ -144,6 +204,9 @@ def set_left(uid: int, reason: str) -> bool:
 
 
 def admin_cancel(rid: int, admin_id: int, reason: str) -> tuple[bool, str]:
+    v13_schema.ensure()
+    if not perms.has_perm(admin_id, "referral"):
+        return False, "Ruxsat yo'q."
     r = db.conn.execute("SELECT * FROM referrals WHERE id=?", (rid,)).fetchone()
     if not r:
         return False, "Topilmadi."
@@ -159,9 +222,15 @@ def admin_cancel(rid: int, admin_id: int, reason: str) -> tuple[bool, str]:
 
 
 def admin_confirm(rid: int, admin_id: int) -> tuple[bool, str]:
+    v13_schema.ensure()
+    if not perms.has_perm(admin_id, "referral"):
+        return False, "Ruxsat yo'q."
     r = db.conn.execute("SELECT * FROM referrals WHERE id=?", (rid,)).fetchone()
     if not r:
         return False, "Topilmadi."
+    if r["status"] == "valid":
+        return False, "Allaqachon tasdiqlangan."
+    db.conn.execute("DELETE FROM v13_referral_flags WHERE referral_id=?", (rid,))
     _make_valid(r, "admin tasdiqladi")
     db.conn.execute("UPDATE referrals SET reg_status='registered', sub_status=CASE WHEN sub_status='left' "
                     "THEN 'ok' ELSE sub_status END WHERE id=?", (rid,))
@@ -214,6 +283,9 @@ def list_for(uid: int, before_id: int = 0, size: int = 8):
 
 def grant(uid: int, tier_id: int, admin_id: int) -> tuple[bool, str, int | None]:
     """Mukofot berish: ATOMIK. Bir referal ikki marta mukofotga ishlatilmaydi (reward_id IS NULL sharti)."""
+    v13_schema.ensure()
+    if not perms.has_perm(admin_id, "referral"):
+        return False, "Ruxsat yo'q.", None
     with migrations.tx(db.conn):
         t = db.conn.execute("SELECT * FROM referral_tiers WHERE id=? AND enabled=1", (tier_id,)).fetchone()
         if not t:

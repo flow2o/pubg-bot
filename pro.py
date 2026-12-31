@@ -37,6 +37,8 @@ import result_ocr
 import result_parser
 import result_service as S
 from common import HostOnly
+from ptscalc import unique_name
+from slotparse import clean_manual_name
 from pts import B, K, PRO_NOTE, e, own, pro_allowed, pro_beta, show
 
 router = Router()
@@ -145,6 +147,7 @@ def review_kb(pv: dict, tid: int):
     else:
         rows.append([B("⛔ Xatolarni tuzating (✏️ Tahrirlash)", f"pr:ed:{tid}", "danger")])
     rows.append([B("✏️ TAHRIRLASH", f"pr:ed:{tid}", "primary"), B("🔄 QAYTA HISOBLASH", f"pr:re:{tid}", "primary")])
+    rows.append([B("🔁 Rasmlarni qayta o'qish", f"pr:reocr:{tid}")])
     rows.append([B("👥 O'yinchilar", f"pr:sec:{tid}:players"), B("🏆 Overall", f"pr:sec:{tid}:overall")])
     rows.append([B("➕ Yana rasm qo'shish", f"pr:more:{tid}")])
     rows.append([B("❌ BEKOR QILISH", f"pr:x:{tid}", "danger")])
@@ -395,7 +398,8 @@ async def got_image(message: Message, bot: Bot):
         if len(files) >= MAX_IMAGES:
             await message.answer(f"Eng ko'pi bilan {MAX_IMAGES} ta rasm. «📊 HISOBLASH» ni bosing.")
             return
-        files.append({"fid": fid, "uq": uq, "st": "wait", "note": "", "page": None})
+        files.append({"fid": fid, "uq": uq, "st": "wait", "note": "", "page": None,
+                      "kind": "photo" if compressed else "document"})
         if compressed and width and width < LOW_RES_WIDTH and not p.get("warned_c"):
             p["warned_c"] = True
             await message.answer("⚠️ Rasm Telegram tomonidan siqilgan (" + str(width) + " px) — shunda yozuvlar xira bo'ladi. "
@@ -522,15 +526,42 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
             await _stale(cb)
             return
         p["stage"] = "collect"
+        p["field_edits"] = []
+        pages = iter(p.get("pages", []))             # o'qilgan sahifalar fayllarga qaytariladi (qayta OCR yo'q)
+        for f in p["files"]:
+            if f["st"] == "ok":
+                f["page"] = next(pages, None)
+                if f["page"] is None:
+                    f["st"] = "wait"
+            f.setdefault("note", "")
+            f.setdefault("page", None)
         p.pop("pv", None)
         p.pop("status", None)
         _save(uid, tid, p)
+        _kick(bot, uid, tid)
         await state.clear()
         sm = await cb.message.answer("➕ Yetishmayotgan rasmlarni yuboring. Qo'lda qilingan tahrirlar yangi hisobda qayta tiklanmaydi.",
                                      reply_markup=collect_kb(tid, 0))
         p["status"] = {"chat": sm.chat.id, "mid": sm.message_id}
         _save(uid, tid, p)
         await _refresh_status(bot, uid, tid, force=True)
+        await cb.answer()
+        return
+
+    # ---- rasmlarni noldan qayta o'qish -------------------------------------------------
+    if act == "reocr":
+        if p.get("stage") != "review" or not p.get("files"):
+            await _stale(cb)
+            return
+        files = [{"fid": f["fid"], "uq": f["uq"], "kind": f.get("kind", "document"), "st": "wait", "note": "",
+                  "page": None} for f in p["files"]]
+        p = {"stage": "collect", "files": files, "replace_mid": p.get("replace_mid"), "field_edits": []}
+        await state.clear()
+        sm = await cb.message.answer("🔁 Rasmlar qayta o'qilmoqda. Qo'lda qilingan tahrirlar bekor qilindi.",
+                                     reply_markup=collect_kb(tid, 0, len(files), len(files)))
+        p["status"] = {"chat": sm.chat.id, "mid": sm.message_id}
+        _save(uid, tid, p)
+        _kick(bot, uid, tid)
         await cb.answer()
         return
 
@@ -546,6 +577,8 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         pv = S.build_preview(p["pages"], ctx, p.get("replace_mid"))
         S.refresh(pv, ctx)
         p["pv"] = pv
+        p["field_edits"] = []
+        p.pop("risk_sig", None)
         _save(uid, tid, p)
         await cb.answer("Qayta hisoblandi (qo'lda tahrirlar bekor).")
         await send_report(cb.message, tid, p)
@@ -566,8 +599,8 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await cb.answer()
         await send_report(cb.message, tid, p, parts[3] if len(parts) > 3 else "main")
         return
-    if act == "ok":
-        await _confirm(cb, state, uid, tid, t, p, pv, ctx)
+    if act in ("ok", "okf"):
+        await _confirm(cb, state, uid, tid, t, p, pv, ctx, forced=act == "okf")
         return
     if act == "ed":
         await state.clear()
@@ -647,6 +680,14 @@ async def pr_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await cb.answer("Jamoa olib tashlandi")
         await show(cb, "✏️ <b>Tahrirlash</b>\nJamoani tanlang:", edit_kb(pv, tid))
         return
+    if act == "tn":                                  # jamoa nomini tuzatish
+        team = ctx["by_slot"].get(t_["slot"]) if t_["slot"] else None
+        if not team:
+            await cb.answer("Avval slotni tanlang.", show_alert=True)
+            return
+        await _ask(state, cb, tid, f"tn:{ti}", f"🏷 {team['slot']}-slot nomi: <b>{e(team['name'])}</b>\n"
+                   "To'g'ri nomni yuboring (turnirda ham o'zgaradi).", f"pr:t:{tid}:{ti}")
+        return
     if act == "pa":                                  # o'yinchi qo'shish
         await _ask(state, cb, tid, f"pa:{ti}", "➕ Yangi o'yinchini yuboring: <code>Nik Kill</code> (masalan <code>FLUX 4</code>).",
                    f"pr:t:{tid}:{ti}")
@@ -715,7 +756,8 @@ def _team_text(pv: dict, ctx: dict, ti: int) -> str:
 
 
 def team_kb(pv: dict, tid: int, ti: int):
-    rows = [[B("🔢 Slot", f"pr:sl:{tid}:{ti}"), B("🏁 O'rin", f"pr:pl:{tid}:{ti}")]]
+    rows = [[B("🔢 Slot", f"pr:sl:{tid}:{ti}"), B("🏁 O'rin", f"pr:pl:{tid}:{ti}")],
+            [B("🏷 Jamoa nomi", f"pr:tn:{tid}:{ti}")]]
     prow = []
     for i, pl in enumerate(pv["teams"][ti]["players"]):
         if pl.get("manual"):
@@ -759,9 +801,12 @@ async def _go(cb: CallbackQuery, state: FSMContext, uid: int, tid: int, p: dict)
         pv["warnings"] += notes
         S.refresh(pv, ctx)
         db.log_activity(uid, "pro")
-        newp = {"stage": "review", "files": [{"fid": f["fid"], "uq": f["uq"], "st": f["st"]} for f in p["files"]],
+        newp = {"stage": "review", "files": [{"fid": f["fid"], "uq": f["uq"], "st": f["st"],
+                                             "kind": f.get("kind", "document")} for f in p["files"]],
                 "pages": pages, "pv": pv, "shas": [pg["sha"] for pg in pages], "replace_mid": p.get("replace_mid"),
-                "field_edits": p.get("field_edits", [])}
+                "field_edits": p.get("field_edits", []),
+                "sources": [{"sha": f["page"]["sha"], "file_id": f["fid"], "kind": f.get("kind", "document")}
+                            for f in p["files"] if f["st"] == "ok"]}
         _save(uid, tid, newp)
         await state.clear()
         await show(cb, f"✅ Hisoblandi ({c['ok']}/{c['all']} rasm). Quyida preview.")
@@ -831,7 +876,17 @@ async def got_text(message: Message, state: FSMContext):
             await message.answer("✅ Jamoa qo'shildi.", reply_markup=edit_kb(pv, tid))
             return
         ti = int(a[0])
-        if kind == "pn":
+        if kind == "tn":
+            team = ctx["by_slot"].get(pv["teams"][ti]["slot"])
+            name = clean_manual_name(txt)
+            if not team or not name:
+                raise ValueError
+            name = unique_name(name, {t["name"].lower() for t in ctx["teams"] if t["id"] != team["id"]})
+            ptsdb.record_name_fix(tid, uid, team["slot"], team["name"], name)
+            ptsdb.rename_team(team["id"], name)
+            ctx = _ctx(tid, p)
+            S.refresh(pv, ctx)
+        elif kind == "pn":
             if not 1 <= len(txt) <= 32:
                 raise ValueError
             pi = int(a[1]); old = pv["teams"][ti]["players"][pi]["name"]
@@ -866,7 +921,7 @@ async def got_text(message: Message, state: FSMContext):
 # TASDIQLASH
 # ---------------------------------------------------------------------------------------------
 
-async def _confirm(cb, state, uid, tid, t, p, pv, ctx) -> None:
+async def _confirm(cb, state, uid, tid, t, p, pv, ctx, forced: bool = False) -> None:
     if uid in _busy:
         await cb.answer("Davom etyapti…", show_alert=True)
         return
@@ -874,12 +929,25 @@ async def _confirm(cb, state, uid, tid, t, p, pv, ctx) -> None:
     if not S.ready(pv):
         await cb.answer("Avval xatolarni tuzating (✏️ Tahrirlash).", show_alert=True)
         return
+    risky, sig = S.risks(pv), S.risk_signature(pv)
+    if risky and not (forced and p.get("risk_sig") == sig):
+        p["risk_sig"] = sig
+        _save(uid, tid, p)
+        lines = "\n".join("• " + e(x) for x in risky[:15])
+        if len(risky) > 15:
+            lines += f"\n… yana {len(risky) - 15} ta"
+        await cb.message.answer(f"⚠️ <b>Shubhali joylar bor. Tekshirdingizmi?</b>\n\n{lines}",
+                                reply_markup=K([B("✅ Ha, tekshirdim — tasdiqlayman", f"pr:okf:{tid}", "success")],
+                                               [B("✏️ Tahrirlash", f"pr:ed:{tid}", "primary")]))
+        await cb.answer()
+        return
     _busy.add(uid)
     try:
         cd = S.commit_data(pv, ctx)
         try:
             mid = ptsdb.commit_match(tid, ctx["mnum"], cd["entries"], cd["players"], cd["roster"],
-                                     p.get("shas", []), p.get("replace_mid"))
+                                     p.get("shas", []), p.get("replace_mid"), actor_id=uid,
+                                     sources=p.get("sources"))
             # OCR natijasi faqat host tasdiqlagandan keyin auditga yoziladi.
             try:
                 import pts_quality

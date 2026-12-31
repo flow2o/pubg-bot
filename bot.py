@@ -44,6 +44,8 @@ import reg_ui
 import i18n
 import ai
 import backup
+import logsafe
+import ratelimit
 import cmds
 import db
 import fix
@@ -234,8 +236,11 @@ def confirm_text(uid: int, data: dict, editing: bool = False) -> str:
         )
     shift = db.get_settings(uid)["shift"]
     start = start_time(data["pend_ts"], shift)
+    warn = "⚠️ Ishonch past: raqamlarni rasm bilan solishtiring.\n" if data.get("ocr_low") else ""
+    if any(p["lobby_id"] == lobby_id for p in db.recent_posts(uid, 5)):
+        warn += "⚠️ Bu ID yaqinda post qilingan (eski skrinshot emasmi?).\n"
     return (
-        f"🔎 {head}: ID aniqlandi\n\n"
+        f"{warn}🔎 {head}: ID aniqlandi\n\n"
         f"<code>{escape(lobby_id)}</code>\n"
         f"Start time: <b>{start}</b> (+{shift})\n\n"
         "To'g'rimi?"
@@ -524,7 +529,7 @@ async def flow_got_id(message: Message, state: FSMContext, bot: Bot):
     await close_preview(bot, message.chat.id, state)
     ev = db.log_ocr(u.id, "found", file_id, guess=result.best or "")
     await state.set_state(PostFlow.confirming)
-    await state.update_data(cands=result.candidates, sel=0, pend_ts=sent_ts,
+    await state.update_data(cands=result.candidates, sel=0, pend_ts=sent_ts, ocr_low=result.uncertain,
                             pend_msg=wait.message_id, editing=False, ocr_ev=ev)
     data = await state.get_data()
     await safe_edit(bot, message.chat.id, wait.message_id,
@@ -617,7 +622,7 @@ async def on_error(event: ErrorEvent, bot: Bot) -> bool:
         return True
     logging.error("Kutilmagan xato", exc_info=exc)
     kind = type(exc).__name__
-    text = f"{kind}: {exc}"
+    text = logsafe.redact(f"{kind}: {exc}")
     try:
         fr = traceback.extract_tb(exc.__traceback__)[-1]
         text += f" [{os.path.basename(fr.filename)}:{fr.lineno} {fr.name}]"
@@ -677,6 +682,9 @@ async def main():
     dp.callback_query.outer_middleware(i18n.InboundLang())
     dp.message.outer_middleware(PauseMiddleware())
     dp.callback_query.outer_middleware(PauseMiddleware())
+    limiter = ratelimit.RateLimitMiddleware()
+    dp.message.outer_middleware(limiter)
+    dp.callback_query.outer_middleware(limiter)
     # Telefon raqami bilan ro'yxatdan o'tish va bloklanganlarni to'sish (server tomonida, obunadan oldin)
     dp.message.outer_middleware(reg_ui.RegistrationMiddleware())
     dp.callback_query.outer_middleware(reg_ui.RegistrationMiddleware())

@@ -8,7 +8,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message
 
 from common import BTN_BACK, BTN_SLOTS, MENU_TEXTS, HostOnly, main_kb, slots_kb
-from slotparse import slot_report
+from slotparse import find_duplicates, slot_report
 
 router = Router()
 router.message.filter(HostOnly())
@@ -68,6 +68,8 @@ async def slots_got_text(message: Message):
     # Bitta nusxalanadigan blok; katta ro'yxatlarda Telegram limitidan oshmasligi uchun bo'linadi.
     for chunk in _chunks(names):
         await message.answer("<pre>" + escape("\n".join(chunk)) + "</pre>")
-    await message.answer(
-        f"✅ Ajratilgan slotlar: <b>{len(names)} ta</b>"
-    )
+    note = f"✅ Ajratilgan slotlar: <b>{len(names)} ta</b>"
+    dups = find_duplicates(enumerate(names, 1))
+    if dups:
+        note += "\n⚠️ Takror nomlar: " + ", ".join(escape(g[0][1]) for g in dups[:10])
+    await message.answer(note)

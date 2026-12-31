@@ -64,7 +64,7 @@ def test_migration_keeps_legacy_data_and_makes_backup():
     conn.execute("INSERT OR REPLACE INTO texts(key, value) VALUES('banned_users', '333,98765')")   # v17.2 /ban ro'yxati
     conn.commit()
     ran = migrations.run(conn, tmp / "backups")
-    assert ran == [1, 2, 3, 4, 5]
+    assert ran == [1, 2, 3, 4, 5, 6]
     assert conn.execute("SELECT banned FROM users WHERE id=333").fetchone()[0] == 1          # bloklanganlar saqlandi
     assert conn.execute("SELECT banned FROM users WHERE id=98765").fetchone()[0] == 1
     assert not conn.execute("SELECT 1 FROM texts WHERE key='banned_users'").fetchone()

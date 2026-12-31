@@ -1,4 +1,5 @@
 """Hamma modullar uchun umumiy narsalar: sozlamalar, tugma matnlari, yordamchilar."""
+import logging
 import os
 import re
 from html import escape, unescape
@@ -17,6 +18,9 @@ from aiogram.types import (
 )
 
 import db
+import logsafe
+
+logsafe.install()
 
 
 def load_env(path: str = ".env") -> None:
@@ -32,8 +36,27 @@ def load_env(path: str = ".env") -> None:
 
 load_env()
 
-TZ = ZoneInfo(os.getenv("TZ_NAME", "Asia/Tashkent"))
-ADMIN_IDS = [int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x]
+def _load_tz(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        logging.error("TZ_NAME noto'g'ri, Asia/Tashkent ishlatiladi")
+        return ZoneInfo("Asia/Tashkent")
+
+
+def parse_ids(raw: str) -> list[int]:
+    """Noto'g'ri yozuv butun botni yiqitmaydi: o'tkazib yuboriladi va logga yoziladi."""
+    ids = []
+    for part in raw.replace(" ", "").split(","):
+        if part.isascii() and part.isdigit():
+            ids.append(int(part))
+        elif part:
+            logging.error("ADMIN_IDS ichida noto'g'ri qiymat o'tkazib yuborildi")
+    return list(dict.fromkeys(ids))
+
+
+TZ = _load_tz(os.getenv("TZ_NAME") or "Asia/Tashkent")
+ADMIN_IDS = parse_ids(os.getenv("ADMIN_IDS", ""))
 
 # ---------- tugma matnlari ----------
 BTN_CHANNELS = "Turnir kanallar"

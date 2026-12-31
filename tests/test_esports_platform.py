@@ -82,8 +82,8 @@ def test_rules_validation_rejects_bad_values():
 def test_schedule_waitlist_rounds_rooms_and_checkin():
     owner = uid()
     tid = E.create_tournament(owner, "Full cup " + str(owner), game_format="duo", max_teams=1)
-    E.update_tournament_schedule(tid, owner, map_name="Miramar", starts_at="2027-01-10T18:00:00+05:00",
-                                 registration_deadline="2027-01-10T17:00:00+05:00", max_teams=1)
+    E.update_tournament_schedule(tid, owner, map_name="Miramar", starts_at="2099-01-10T18:00:00+05:00",
+                                 registration_deadline="2099-01-10T17:00:00+05:00", max_teams=1)
     team_a = E.create_team(owner, "DuoA" + str(owner), captain_nickname="A1")
     E.add_member(team_a, owner, "A2")
     team_b = E.create_team(owner, "DuoB" + str(owner), captain_nickname="B1")

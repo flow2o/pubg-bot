@@ -7,22 +7,35 @@ import asyncio
 import logging
 import os
 import sqlite3
+import tempfile
 import time
 from datetime import datetime
+from pathlib import Path
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, Filter
 from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardMarkup, InputMediaDocument, Message
 
 import db
-from common import ADMIN_IDS, TZ, AdminOnly, ibtn
+import i18n
+import migrations
+import perms
+from common import ADMIN_IDS, TZ, AdminOnly, btn_override_reset_cache, ibtn, is_super
 
 router = Router()
 router.message.filter(AdminOnly())
 router.callback_query.filter(AdminOnly())
 
-BACKUP_HOURS = float(os.getenv("BACKUP_HOURS") or 6)
-_pending: dict[int, str] = {}  # admin_id -> tiklash uchun yuborilgan fayl file_id
+try:
+    BACKUP_HOURS = max(float(os.getenv("BACKUP_HOURS") or 6), 0.5)
+except ValueError:
+    BACKUP_HOURS = 6.0
+MAX_RESTORE_BYTES = 20 * 1024 * 1024   # Bot API yuklab olish chegarasi
+PENDING_TTL = 600
+ALERT_AFTER = 3                        # ketma-ket shuncha muvaffaqiyatsizlikdan keyin ogohlantirish
+_pending: dict[int, tuple[str, float]] = {}  # admin_id -> (file_id, vaqt)
+_restore_lock = asyncio.Lock()
+_failures = 0
 
 
 class DbFile(Filter):
@@ -31,11 +44,16 @@ class DbFile(Filter):
         return bool(d and (d.file_name or "").lower().endswith(".db"))
 
 
+def _tmp(prefix: str) -> Path:
+    """Har bir amal uchun alohida fayl (0600): parallel zaxiralar bir-birini buzmaydi."""
+    fd, name = tempfile.mkstemp(prefix=f"{prefix}-tmp-", suffix=".db", dir=db.DATA_DIR)
+    os.close(fd)
+    return Path(name)
+
+
 def snapshot():
     """Bazaning izchil nusxasini yaratadi va yo'lini qaytaradi."""
-    path = db.DATA_DIR / "backup-tmp.db"
-    if path.exists():
-        path.unlink()
+    path = _tmp("backup")
     dst = sqlite3.connect(path)
     try:
         with db.conn.lock:   # boshqa oqimlar bilan parallel yozishni oldini oladi
@@ -50,6 +68,8 @@ def snapshot():
 
 
 async def send_backup(bot: Bot, reason: str, only: int | None = None) -> int:
+    if only is not None and not perms.has_perm(only, "db"):
+        return 0            # server tomonida: bazani faqat «db» huquqi borlar oladi
     path = await asyncio.to_thread(snapshot)
     name = f"bot-{datetime.now(TZ):%Y%m%d-%H%M}.db"
     caption = (
@@ -57,14 +77,32 @@ async def send_backup(bot: Bot, reason: str, only: int | None = None) -> int:
         "shu faylni botga yuborib tiklaysiz."
     )
     sent = 0
-    for aid in ([only] if only else ADMIN_IDS):
-        try:
-            await bot.send_document(aid, FSInputFile(path, filename=name), caption=caption,
-                                    disable_notification=True)
-            sent += 1
-        except Exception:
-            logging.exception("zaxirani yuborib bo'lmadi: %s", aid)
+    try:
+        for aid in ([only] if only else ADMIN_IDS):
+            try:
+                await bot.send_document(aid, FSInputFile(path, filename=name), caption=caption,
+                                        disable_notification=True)
+                sent += 1
+            except Exception:
+                logging.exception("zaxirani yuborib bo'lmadi: %s", aid)
+    finally:
+        path.unlink(missing_ok=True)
     return sent
+
+
+async def note_result(bot: Bot, ok: bool) -> None:
+    """Zaxira ketma-ket muvaffaqiyatsiz bo'lsa, bosh adminlar bir marta ogohlantiriladi."""
+    global _failures
+    _failures = 0 if ok else _failures + 1
+    if _failures != ALERT_AFTER:
+        return
+    db.log_error("backup", f"zaxira {ALERT_AFTER} marta ketma-ket bajarilmadi")
+    for aid in ADMIN_IDS:
+        try:
+            await bot.send_message(aid, "⚠️ <b>Baza zaxirasi ishlamayapti.</b> Server jurnalini tekshiring "
+                                        "va /backup buyrug'ini sinab ko'ring.")
+        except Exception:
+            pass
 
 
 def is_fresh() -> bool:
@@ -94,14 +132,23 @@ async def _pinned_doc(bot: Bot, aid: int):
 
 
 async def save_pinned(bot: Bot) -> bool:
+    """Qadalgan zaxirani yangilaydi; vaqtinchalik fayl har holda o'chiriladi."""
+    import uptime
+    uptime.flush()
+    path = await asyncio.to_thread(snapshot)
+    try:
+        return await _save_pinned(bot, path)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+async def _save_pinned(bot: Bot, path: Path) -> bool:
     """Bazani birinchi ishlayotgan admin lichkasidagi BITTA qadalgan xabarga yozadi (tahrirlab).
 
     Shu xabar Telegram'da qoladi, shuning uchun Render'da qayta ishga tushsa ham baza tiklanadi.
     """
     global _last_changes, _last_save, _last_real
     import uptime
-    uptime.flush()
-    path = await asyncio.to_thread(snapshot)
     name = f"bot-{datetime.now(TZ):%Y%m%d-%H%M}.db"
     for aid in ADMIN_IDS:
         try:
@@ -147,7 +194,7 @@ async def auto_restore(bot: Bot) -> None:
         m = await _pinned_doc(bot, aid)
         if not m:
             continue
-        tmp = db.DATA_DIR / "restore-tmp.db"
+        tmp = _tmp("restore")
         try:
             buf = await bot.download(m.document.file_id)
             tmp.write_bytes(buf.read())
@@ -195,24 +242,36 @@ async def loop(bot: Bot) -> None:
             real = db.conn.total_changes - uptime.NOISE
             if (real != _last_real and time.time() - _last_save >= SAVE_MIN_GAP) or \
                     time.time() - _last_save >= 3 * 3600:
-                await save_pinned(bot)
+                await note_result(bot, await save_pinned(bot))
             if time.time() - last_daily >= BACKUP_HOURS * 3600:
                 last_daily = time.time()
-                await send_backup(bot, "avtomatik")
+                await note_result(bot, await send_backup(bot, "avtomatik") > 0)
         except Exception:
             logging.exception("zaxira siklida xato")
+            await note_result(bot, False)
 
 
 @router.message(Command("backup"))
 async def cmd_backup(message: Message, bot: Bot):
+    if not perms.has_perm(message.from_user.id, "db"):
+        await message.answer("Bu amal uchun ruxsatingiz yo'q.")
+        return
     n = await send_backup(bot, "qo'lda", only=message.from_user.id)
     if not n:
         await message.answer("Zaxirani yuborib bo'lmadi, loglarni tekshiring.")
+    else:
+        perms.audit(message.from_user.id, "db_export", "db")
 
 
 @router.message(DbFile())
 async def got_db(message: Message):
-    _pending[message.from_user.id] = message.document.file_id
+    if not is_super(message.from_user.id):
+        await message.answer("Bazani faqat bosh admin tiklay oladi.")
+        return
+    if (message.document.file_size or 0) > MAX_RESTORE_BYTES:
+        await message.answer("Fayl 20 MB dan katta: Telegram bot uni yuklab ololmaydi.")
+        return
+    _pending[message.from_user.id] = (message.document.file_id, time.monotonic())
     kb = InlineKeyboardMarkup(inline_keyboard=[[
         ibtn("✅ Ha, tiklash", "danger", callback_data="bk:yes"),
         ibtn("Bekor qilish", callback_data="bk:no"),
@@ -226,22 +285,29 @@ async def got_db(message: Message):
 @router.callback_query(F.data.startswith("bk:"))
 async def restore_cb(cb: CallbackQuery, bot: Bot):
     uid = cb.from_user.id
-    file_id = _pending.pop(uid, None)
-    if cb.data == "bk:no" or not file_id:
+    if not is_super(uid) or cb.data not in ("bk:yes", "bk:no"):
+        await cb.answer("Ruxsat yo'q.", show_alert=True)
+        return
+    item = _pending.pop(uid, None)
+    if item and time.monotonic() - item[1] > PENDING_TTL:
+        item = None
+    if cb.data == "bk:no" or not item:
         await cb.message.edit_text("Bekor qilindi." if cb.data == "bk:no" else "Fayl topilmadi, qayta yuboring.")
         await cb.answer()
         return
-    tmp = db.DATA_DIR / "restore-tmp.db"
-    try:
-        buf = await bot.download(file_id)
-        tmp.write_bytes(buf.read())
-        ok, info = await asyncio.to_thread(restore_from, tmp)
-    except Exception:
-        logging.exception("tiklashda xato")
-        ok, info = False, "faylni o'qib bo'lmadi"
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    async with _restore_lock:
+        tmp = _tmp("restore")
+        try:
+            buf = await bot.download(item[0])
+            tmp.write_bytes(buf.read())
+            ok, info = await asyncio.to_thread(restore_from, tmp)
+        except Exception:
+            logging.exception("tiklashda xato")
+            ok, info = False, "faylni o'qib bo'lmadi"
+        finally:
+            tmp.unlink(missing_ok=True)
+    if ok:
+        perms.audit(uid, "db_restore", "db", "", info)
     await cb.message.edit_text(
         f"✅ Tiklandi: {info}" if ok else f"❌ Tiklab bo'lmadi: {info}"
     )
@@ -259,11 +325,12 @@ def restore_from(path) -> tuple[bool, str]:
         check = src.execute("PRAGMA integrity_check").fetchone()[0]
         if check != "ok":
             return False, f"zaxira fayli buzilgan ({check}); baza o'zgartirilmadi"
+        if migrations.current_version(src) > migrations.MIGRATIONS[-1][0]:
+            return False, "zaxira botning yangiroq versiyasidan; baza o'zgartirilmadi"
         n_users = src.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         n_posts = src.execute("SELECT COUNT(*) FROM posts").fetchone()[0]
         # Joriy bazaning vaqtinchalik nusxasi: yangi zaxira sxemaga mos kelmasa, eski holatga qaytariladi
-        pre = db.DATA_DIR / "pre-restore-tmp.db"
-        pre.unlink(missing_ok=True)
+        pre = _tmp("pre-restore")
         keep = sqlite3.connect(pre)
         try:
             with db.conn.lock:
@@ -297,6 +364,8 @@ def restore_from(path) -> tuple[bool, str]:
             pre.unlink(missing_ok=True)
         return False, f"zaxira sxemasi mos kelmadi ({e}); eski baza tiklandi"
     pre.unlink(missing_ok=True)
+    i18n.reset_cache()
+    btn_override_reset_cache()
     for aid in ADMIN_IDS:
         db.set_role(aid, "admin")
     return True, f"{n_users} foydalanuvchi, {n_posts} post"

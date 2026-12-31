@@ -113,7 +113,8 @@ def view(uid: int):
     reward_buttons = [ibtn(f"🎁 {t['title']}", "success", callback_data=f"nx:ref:claim:{t['id']}") for t in ready]
     for i in range(0, len(reward_buttons), 2):
         rows.append(reward_buttons[i:i + 2])
-    rows.append([ibtn("👥 Taklif qilganlarim", callback_data="nx:ref:list:0")])
+    rows.append([ibtn("👥 Taklif qilganlarim", callback_data="nx:ref:list:0"),
+                 ibtn("📒 Bonus tarixi", callback_data="nx:ref:ledger")])
     rows.append(home_row())
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -130,7 +131,21 @@ async def ref_cb(cb: CallbackQuery, bot: Bot):
     uid = cb.from_user.id          # faqat o'z referallari
     parts = cb.data.split(":")
     act = parts[2]
-    if act == "list":
+    if act in ("list", "claim") and len(parts) < 4:
+        await cb.answer("Bu tugma eskirgan.", show_alert=True)
+        return
+    if act == "ledger":
+        label = {"referral_valid": "Referal tasdiqlandi", "referral_cancel": "Referal bekor qilindi",
+                 "reward": "Mukofotga sarflandi"}
+        lines = [f"{x['created_at'][:10]} · <b>{x['delta']:+d}</b> · {label.get(x['kind'], x['kind'])}"
+                 for x in referral.ledger(uid)]
+        try:
+            await cb.message.edit_text(
+                f"<b>📒 Bonus tarixi</b>\nBalans: <b>{referral.ledger_balance(uid)}</b>\n\n" + ("\n".join(lines) or "Hali yozuv yo'q."),
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[ibtn("⬅️ Orqaga", callback_data="nx:ref:menu")]]))
+        except Exception:
+            pass
+    elif act == "list":
         before = int(parts[3]) if parts[3].isdigit() else 0
         rows, more = referral.list_for(uid, before)
         lines = []
@@ -163,6 +178,9 @@ async def ref_cb(cb: CallbackQuery, bot: Bot):
             await cb.answer("Tekshiruvdan keyin referal soni yetarli emas.", show_alert=True)
             return
         u = cb.from_user
+        if not referral.request_reward(uid, tier["id"]):
+            await cb.answer("So'rovingiz bugun allaqachon yuborilgan.", show_alert=True)
+            return
         for aid in ADMIN_IDS:
             try:
                 await bot.send_message(aid, f"🎁 <b>Referal mukofoti so'rovi</b>\nFoydalanuvchi: {escape(u.full_name)} "

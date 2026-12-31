@@ -20,11 +20,13 @@ def _key() -> str:
     if path.exists():
         return path.read_text().strip()
     key = Fernet.generate_key().decode()
-    path.write_text(key)
     try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+        # boshidan 0600 va faqat bir marta: ikki oqim/jarayon turli kalit yozib yubormaydi
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return path.read_text().strip()
+    with os.fdopen(fd, "w") as f:
+        f.write(key)
     return key
 
 
@@ -44,6 +46,23 @@ def health() -> list[str]:
     if os.getenv("PORT") and str(db.DATA_DIR) == "/data" and not os.path.ismount("/data"):
         warns.append("DATA_DIR=/data doimiy disk emas: baza va kalit har deployda o'chishi mumkin. Render'da Disk ulang (mount: /data) "
                      "yoki zaxirani muntazam saqlang.")
+    return warns + diagnostics()
+
+
+def diagnostics() -> list[str]:
+    """Baza va sozlama holati. Maxfiy qiymatlar chiqmaydi."""
+    warns: list[str] = []
+    if not os.getenv("ADMIN_IDS", "").strip():
+        warns.append("ADMIN_IDS berilmagan: bosh admin yo'q.")
+    try:
+        state = db.conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+        if state != "ok":
+            warns.append("Baza tekshiruvi xato berdi (quick_check). Zaxiradan tiklang.")
+        broken = len(db.conn.execute("PRAGMA foreign_key_check").fetchall())
+        if broken:
+            warns.append(f"Bazada {broken} ta bog'lanishi uzilgan yozuv bor (o'chirilmadi).")
+    except Exception:
+        warns.append("Bazani tekshirib bo'lmadi.")
     return warns
 
 

@@ -147,6 +147,19 @@ def load_image(data: bytes) -> np.ndarray:
     return arr
 
 
+def enhance_contrast(img: np.ndarray) -> np.ndarray:
+    """Zaxira variant (faqat asosiy o'qish muvaffaqiyatsiz bo'lganda).
+
+    Qorong'i rasmda yorqinlik chiziqli cho'ziladi (oq matn yana oq bo'ladi); aks holda CLAHE.
+    """
+    top = float(np.percentile(img.max(axis=2), 99.5))
+    if 20 < top < 215:
+        return np.clip(img.astype(np.float32) * (250.0 / top), 0, 255).astype(np.uint8)
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    lab[..., 0] = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)).apply(lab[..., 0])
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+
+
 # ----------------------------------------------------------------------------------------------
 # piksel maskalari
 # ----------------------------------------------------------------------------------------------
@@ -808,6 +821,14 @@ def read_screenshot(data: bytes) -> Page:
     kind = detect_kind(img, m)
     page = Page(sha=sha, kind=kind, height=img.shape[0], width=img.shape[1])
     cols = find_columns(text_image(img))
+    if not cols:          # zaxira variant: xira/qorong'i rasm uchun kontrastni oshirib qayta urinish
+        alt = enhance_contrast(img)
+        alt_m = Masks(alt)
+        alt_cols = find_columns(text_image(alt))
+        if alt_cols:
+            img, m, cols = alt, alt_m, alt_cols
+            kind = page.kind = detect_kind(img, m)
+            page.warnings.append("Rasm xira: kontrast oshirib o'qildi, natijani tekshiring.")
     if not cols:
         page.kind = "unknown"
         page.warnings.append("Bu screenshotda jamoa ro'yxati yoki natija topilmadi.")

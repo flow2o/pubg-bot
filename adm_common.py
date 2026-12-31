@@ -85,9 +85,8 @@ async def dispatch(message: Message, state: FSMContext):
     if not fn:
         await state.clear()
         return
-    if not perms.has_perm(message.from_user.id, "users") and not perms.has_perm(message.from_user.id, "editor") \
-            and not perms.has_perm(message.from_user.id, "giveaway") and not perms.has_perm(message.from_user.id, "referral") \
-            and not perms.has_perm(message.from_user.id, "scrims"):
+    # aniq huquqni har bir amal o'zi tekshiradi; bu yerda: kamida bitta admin huquqi bormi
+    if not any(perms.has_perm(message.from_user.id, p) for p in perms.PERMS):
         await state.clear()
         return
     await fn(message, state, d)

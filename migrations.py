@@ -507,12 +507,29 @@ def m5_esports_platform(conn: sqlite3.Connection) -> None:
     )
 
 
+def m6_core_hardening(conn: sqlite3.Connection) -> None:
+    """V12: tez-tez ishlatiladigan so'rovlar uchun indekslar va xabarnoma navbatiga backoff/idempotency.
+    Faqat qo'shadi; V11 kodi ham shu baza bilan ishlayveradi."""
+    add_column(conn, "notifications", "next_attempt", "TEXT")
+    add_column(conn, "notifications", "dedup_key", "TEXT")
+    exec_script(conn, """
+        CREATE UNIQUE INDEX IF NOT EXISTS i_notif_dedup ON notifications(dedup_key) WHERE dedup_key IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS i_posts_user ON posts(user_id, id DESC);
+        CREATE INDEX IF NOT EXISTS i_posts_created ON posts(created);
+        CREATE INDEX IF NOT EXISTS i_users_role ON users(role, active);
+        CREATE INDEX IF NOT EXISTS i_users_username ON users(lower(username));
+        CREATE INDEX IF NOT EXISTS i_errors_created ON errors(created);
+        CREATE INDEX IF NOT EXISTS i_ocr_created ON ocr_events(created, kind);
+    """)
+
+
 MIGRATIONS = [
     (1, "community_core", m1_community_core),
     (2, "unify_bans", m2_unify_bans),
     (3, "tgsvc", m3_tgsvc),
     (4, "tgsvc_wallet", m4_tgsvc_wallet),
     (5, "esports_platform", m5_esports_platform),
+    (6, "core_hardening", m6_core_hardening),
 ]
 
 
@@ -547,8 +564,16 @@ def make_backup(conn, backup_dir: Path, tag: str) -> Path | None:
     try:
         conn.commit()
         conn.backup(dst)
+        ok = dst.execute("PRAGMA quick_check").fetchone()[0]
     finally:
         dst.close()
+    if ok != "ok":
+        path.unlink(missing_ok=True)
+        raise RuntimeError(f"zaxira nusxasi buzilgan ({ok})")
+    try:
+        path.chmod(0o600)   # ichida foydalanuvchi ma'lumotlari bor
+    except OSError:
+        pass
     old = sorted(backup_dir.glob("bot-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
     for p in old[KEEP_BACKUPS:]:
         try:

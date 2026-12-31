@@ -32,7 +32,16 @@ _RESERVED = re.compile(
 
 
 _DROP_CATS = {"So", "Sk", "Cf", "Cs", "Co", "Cn", "Me"}  # emoji, belgilar, ko'rinmas kodlar
-_DROP_CHARS = "\uFE0F\u200D\u20E3"
+_DROP_CHARS = "\uFE0F\u200D\u20E3꧁꧂『』「」【】《》"
+# Eng kichik slot raqami. V11 da 3 edi (1-2-slot jimgina tashlanardi). Eski xatti-harakat kerak bo'lsa 3 qiling.
+MIN_SLOT = 1
+_KEYCAPS = re.compile(r"(?:\d\uFE0F?\u20E3)+")
+_SLOT_WORD = re.compile(r"^([^\w\n]*)(?:slot|слот)\s*(?=\d)", re.IGNORECASE)
+# "24/7" kabi ikki raqam orasidagi "/" teg ajratgichi emas
+_SPLIT = re.compile(r"[|\\]|(?<!\d)/|/(?!\d)")
+# nom chetidagi bezak ierogliflari (faqat lotin/kirill harfli nom atrofida olib tashlanadi)
+_EDGE_DECOR = "亗乂彡"
+_HOMOGLYPHS = str.maketrans("аеорсухктмвнё", "aeopcyxktmbhe")
 _EDGE = " -–—|:•·~*_"
 
 
@@ -42,23 +51,62 @@ def strip_tag(raw: str) -> str:
     "|" yoki "/" dan keyingi hamma narsa teg (qisqa nom) hisoblanadi, @username va havolalar ham.
     """
     name = _TAGS.sub(" ", raw or "")
-    name = re.split(r"[|/\\]", name, maxsplit=1)[0]
-    return name
+    name = name.lstrip(" |/\\")                  # "| Alfa" -> "Alfa" (V11 da nom yo'qolardi)
+    return _SPLIT.split(name, maxsplit=1)[0]
+
+
+def _plain_letters(text: str) -> str:
+    """Bezak shriftlar (𝐀𝐥𝐟𝐚, Ａｌｆａ) oddiy harfga keltiriladi; boshqa belgilar o'zgarmaydi."""
+    return "".join(
+        unicodedata.normalize("NFKC", ch) if "\U0001D400" <= ch <= "\U0001D7FF" or "\uFF00" <= ch <= "\uFFEF" else ch
+        for ch in text
+    )
 
 
 def clean_name(name: str) -> str:
     """Jamoa nomidan emoji va bezak belgilarni olib tashlaydi."""
     out = "".join(
-        ch for ch in name
+        ch for ch in _plain_letters(name)
         if ch not in _DROP_CHARS and unicodedata.category(ch) not in _DROP_CATS
     )
-    return re.sub(r"\s+", " ", out).strip(_EDGE + " ")
+    out = re.sub(r"\s+", " ", out).strip(_EDGE + " ")
+    if re.search(r"[A-Za-zА-Яа-яЁё]", out):
+        out = out.strip(_EDGE_DECOR + _EDGE + " ")
+    return out
+
+
+def clean_manual_name(raw: str, limit: int = 40) -> str:
+    """Host qo'lda tuzatayotgan nom: "|" va "/" SAQLANADI, faqat emoji, @teg va ortiqcha bo'shliq olinadi."""
+    name = clean_name(_TAGS.sub(" ", raw or ""))
+    return name[:limit].strip() if re.search(r"\w", name) else ""
+
+
+def team_key(name: str) -> str:
+    """Takrorni aniqlash kaliti: registr, bo'shliq, tinish belgisi va kirill-lotin o'xshash harflar farqsiz."""
+    base = unicodedata.normalize("NFKC", name or "").casefold()
+    key = "".join(ch for ch in base.translate(_HOMOGLYPHS) if ch.isalnum())
+    return key or base.strip()
+
+
+def find_duplicates(pairs) -> list[list[tuple[int, str]]]:
+    """[(slot, nom)] ichidan bir xil jamoa bo'lib ko'ringan guruhlarni qaytaradi."""
+    groups: dict[str, list[tuple[int, str]]] = {}
+    for slot, name in pairs:
+        groups.setdefault(team_key(name), []).append((slot, name))
+    return [g for g in groups.values() if len(g) > 1]
+
+
+def _prepare_line(line: str) -> str:
+    """"3️⃣"/"1️⃣0️⃣"/"🔟" va "Slot 3" yozuvlarini oddiy "3)" ko'rinishiga keltiradi."""
+    line = line.strip().replace("\U0001F51F", "10)")
+    line = _KEYCAPS.sub(lambda m: "".join(c for c in m.group(0) if c.isdigit()) + ")", line)
+    return _SLOT_WORD.sub(r"\1", line)
 
 
 def _iter_slots(text: str):
     """(slot raqami, jamoa nomi) juftliklarini tartib bilan beradi."""
     for line in (text or "").splitlines():
-        line = line.strip()
+        line = _prepare_line(line)
         if _TIME_LINE.match(line):  # "20:00 ..." vaqt qatori slot emas
             continue
         m = _SLOT_LINE.match(line)
@@ -77,8 +125,8 @@ def _iter_slots(text: str):
         if not name or _RESERVED.match(name):
             continue
         slot_number = int(m.group(1))
-        if slot_number < 3:
-            continue  # 1- va 2-slotlar ajratilmaydi
+        if slot_number < MIN_SLOT:
+            continue
         yield slot_number, name
 
 
@@ -125,11 +173,11 @@ def slot_report(text: str) -> tuple[list[str], int, int]:
     total = 0
     named = 0
     for line in (text or "").splitlines():
-        line = line.strip()
+        line = _prepare_line(line)
         if _TIME_LINE.match(line):
             continue
         m = _SLOT_LINE.match(line)
-        if not m or int(m.group(1)) < 3:
+        if not m or int(m.group(1)) < MIN_SLOT:
             continue
         raw_name = strip_tag(m.group(2).strip())
         cleaned = clean_name(raw_name)

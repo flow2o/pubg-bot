@@ -29,7 +29,8 @@ def escape(s, quote=False):
 # kontekst (turnir holati)
 # ---------------------------------------------------------------------------------------------
 
-def make_ctx(teams, roster, results, players, adjusts, rules, mnum, replace_num=None, title="", host=""):
+def make_ctx(teams, roster, results, players, adjusts, rules, mnum, replace_num=None, title="", host="",
+             signatures=None):
     """Sof ma'lumotdan kontekst. results/players da almashtiriladigan match (replace_num) olib tashlanadi."""
     teams = [dict(t) for t in teams]
     results = [dict(r) for r in results if replace_num is None or r["num"] != replace_num]
@@ -44,6 +45,7 @@ def make_ctx(teams, roster, results, players, adjusts, rules, mnum, replace_num=
         "mnum": mnum,
         "title": title,
         "host": host,
+        "signatures": {n: v for n, v in (signatures or {}).items() if n != replace_num},
     }
 
 
@@ -64,7 +66,7 @@ def load_ctx(tid: int, mnum: int | None = None, replace_mid: int | None = None) 
                if replace_num is None or r["num"] != replace_num]
     return make_ctx(ptsdb.teams(tid), ptsdb.get_roster(tid), ptsdb.all_results(tid), players,
                     ptsdb.adjusts(tid), ptsdb._rules(tid), mnum, replace_num,
-                    t["title"] if t else "", t["host"] if t else "")
+                    t["title"] if t else "", t["host"] if t else "", ptsdb.match_signatures(tid))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -168,7 +170,14 @@ def refresh(pv: dict, ctx: dict) -> dict:
                 issues.append({"sev": "err", "team": i, "msg": f"Top {t['place']} ikki jamoada takrorlandi"})
             seen_place[t["place"]] = i
             if not t.get("place_ok"):
-                issues.append({"sev": "warn", "team": i, "msg": f"{tag}: o'rin raqami ishonchsiz - tekshiring"})
+                issues.append({"sev": "warn", "team": i, "ack": True,
+                               "msg": f"{tag}: o'rin raqami ishonchsiz - tekshiring"})
+        if len(t["players"]) > 4:
+            issues.append({"sev": "err", "team": i,
+                           "msg": f"{tag}: 4 tadan ko'p o'yinchi (takror o'qilgan bo'lishi mumkin) - ortiqchasini o'chiring"})
+        if t.get("slot_guess") and t["slot"] is not None:
+            issues.append({"sev": "warn", "team": i, "ack": True,
+                           "msg": f"{tag}: {t['slot']}-slot qoldiq bo'yicha taxmin qilindi - tekshiring"})
         if t["slot"] is None:
             cands = ", ".join(f"{s}" for s, _ in t["slot_cands"][:3])
             extra = f" (nomzodlar: {cands})" if cands else ""
@@ -184,7 +193,7 @@ def refresh(pv: dict, ctx: dict) -> dict:
             if p["kills"] is None:
                 issues.append({"sev": "err", "team": i, "msg": f"{tag}: «{p['name']}» kill o'qilmadi"})
             elif not p["ok"]:
-                issues.append({"sev": "warn", "team": i,
+                issues.append({"sev": "warn", "team": i, "ack": True,
                                "msg": f"{tag}: «{p['name']}» kill={p['kills']} shubhali ({p.get('note') or 'tekshiring'})"})
             if p.get("conf", 100) < P.LOW_NAME_CONF and not p.get("canon") and not p.get("edited"):
                 issues.append({"sev": "warn", "team": i, "msg": f"{tag}: «{p['name']}» nik shubhali"})
@@ -192,7 +201,7 @@ def refresh(pv: dict, ctx: dict) -> dict:
     if places:
         gaps = [n for n in range(1, places[-1] + 1) if n not in seen_place]
         if gaps:
-            issues.append({"sev": "warn", "team": None,
+            issues.append({"sev": "warn", "team": None, "ack": True,
                            "msg": "Topilmagan o'rinlar: " + ", ".join(f"Top {g}" for g in gaps)})
     if not teams:
         issues.append({"sev": "err", "team": None, "msg": "Natija jamoalari topilmadi"})
@@ -201,8 +210,39 @@ def refresh(pv: dict, ctx: dict) -> dict:
         issues.append({"sev": "warn", "team": None,
                        "msg": "Rasmlarda ko'rinmagan jamoalar (bu matchda hisoblanmaydi): "
                               + ", ".join(f"{t['slot']}" for t in missing[:12])})
+    same = same_result(pv, ctx)
+    if same is not None:
+        issues.append({"sev": "warn", "team": None, "ack": True,
+                       "msg": f"Bu natija Match {same} bilan aynan bir xil - takror screenshot emasmi?"})
     pv["issues"] = issues
     return pv
+
+
+def same_result(pv: dict, ctx: dict) -> int | None:
+    """Tasdiqlangan matchlardan biri bilan jamoa/o'rin/kill to'liq mos kelsa, uning raqami."""
+    sig = []
+    for t in pv["teams"]:
+        team, k = ctx["by_slot"].get(t["slot"]), team_kills(t)
+        if not team or t["place"] is None or k is None:
+            return None
+        sig.append((team["id"], t["place"], k))
+    for num, other in sorted((ctx.get("signatures") or {}).items()):
+        if sig and sorted(sig) == other:
+            return num
+    return None
+
+
+def risks(pv: dict) -> list[str]:
+    """Host alohida tasdiqlashi shart bo'lgan shubhali joylar."""
+    return [x["msg"] for x in pv.get("issues", []) if x.get("ack")]
+
+
+def risk_signature(pv: dict) -> str:
+    """Tasdiq aynan ko'rilgan holatga tegishli: biror narsa o'zgarsa, qayta so'raladi."""
+    import hashlib
+    import json
+    data = [risks(pv), [[t["slot"], t["place"], [p["kills"] for p in t["players"]]] for t in pv["teams"]]]
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
 def errors(pv: dict) -> list[dict]:
@@ -219,14 +259,14 @@ def ready(pv: dict) -> bool:
 
 def set_slot(pv, ctx, ti: int, slot: int | None):
     t = pv["teams"][ti]
-    t["slot"], t["slot_auto"] = slot, False
+    t["slot"], t["slot_auto"], t["slot_guess"] = slot, False, False
     if slot is not None:                   # shu slotga tegishli tasdiqlangan nik bo'lsa moslab beramiz
         conf = ctx["roster"].get(slot) if ctx.get("use_memory") else None
         if conf:
             _canonicalize(t["players"], conf)
         for k, other in enumerate(pv["teams"]):
             if k != ti and other["slot"] == slot:
-                other["slot"] = None     # slot bir jamoaga: ikkinchisi qayta tanlanadi
+                other["slot"], other["slot_guess"] = None, False     # slot bir jamoaga: ikkinchisi qayta tanlanadi
     return refresh(pv, ctx)
 
 
@@ -286,7 +326,7 @@ def eliminate(pv, ctx) -> None:
     un = [t for t in pv["teams"] if t["slot"] is None]
     fr = free_slots(pv, ctx)
     if len(un) == 1 and len(fr) == 1 and not pv.get("no_roster"):
-        un[0]["slot"], un[0]["slot_auto"] = fr[0]["slot"], True
+        un[0]["slot"], un[0]["slot_auto"], un[0]["slot_guess"] = fr[0]["slot"], True, True
 
 
 def remove_team(pv, ctx, ti: int):
@@ -358,8 +398,9 @@ def commit_data(pv: dict, ctx: dict) -> dict:
         raise ValueError("Preview tayyor emas: xatolar bor")
     roster = {}
     for t in pv["teams"]:
-        names = [p["name"] for p in t["players"]]
-        roster[t["slot"]] = names
+        names = [p["name"] for p in t["players"] if not p.get("manual")]   # "Jamoa 5 (qo'lda)" rosterga tushmasin
+        if names:
+            roster[t["slot"]] = names
     return {"entries": entries(pv, ctx), "players": player_rows(pv), "roster": roster}
 
 
@@ -393,6 +434,9 @@ def problems(pv: dict, ctx: dict) -> list[str]:
         out.append(f"⚠️ Shubhali nik: {bad_n} ta (kill va jamoa to'g'ri bo'lsa, tasdiqlash mumkin)")
     gaps = [x["msg"] for x in pv.get("issues", []) if x["msg"].startswith("Topilmagan o'rinlar")]
     out += ["⚠️ " + escape(g) for g in gaps]
+    for x in pv.get("issues", []):
+        if x.get("ack") and x["sev"] == "warn" and "shubhali (" not in x["msg"] and x["msg"] not in gaps:
+            out.append("⚠️ " + escape(x["msg"]))
     for w in pv.get("warnings", [])[:4]:
         out.append("⚠️ " + escape(w))
     return out[:12]
@@ -458,7 +502,9 @@ def format_report(pv: dict, ctx: dict, section: str = "main", total: int | None 
     txt += "\n" + ("\n".join(pr) if pr else "") 
     txt += "\n\n" + ("✅ <b>Hammasi tayyor — tasdiqlashingiz mumkin.</b>" if ready(pv)
                        else "⛔ <b>Xatolar tuzatilmaguncha tasdiqlab bo'lmaydi.</b>")
-    return [txt[:4000]]
+    if len(txt) > 3900:            # HTML teg o'rtasidan kesilmasin (ustiga sifat bahosi ham qo'shiladi)
+        txt = txt[:txt.rfind("\n", 0, 3900)] + "\n…"
+    return [txt]
 
 
 def _chunks(head: str, lines: list[str]) -> list[str]:

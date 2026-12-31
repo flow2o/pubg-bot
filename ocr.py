@@ -8,6 +8,7 @@ Aniqlik uchun nima qilinadi:
 - O/I/l/S/B kabi raqamga o'xshash harflar tuzatiladi.
 Natija: eng ehtimolli ID va (xato bo'lsa tanlash uchun) boshqa nomzodlar.
 """
+import hashlib
 import io
 import logging
 import re
@@ -16,6 +17,7 @@ from dataclasses import dataclass, field
 ID_LENS = (6, 7, 8)
 PREFERRED_LEN = 7
 MAX_ALTERNATIVES = 3
+LOW_CONFIDENCE = 0.6
 
 _DIGITS = re.compile(r"(?<!\d)\d{6,8}(?!\d)")
 _LOOKALIKE_TOKEN = re.compile(r"[0-9OoDQIil|!ZzSsGbTBgq]{6,8}")
@@ -33,9 +35,16 @@ class OcrResult:
     ok: bool = False                      # Tesseract ishladimi
     candidates: list[str] = field(default_factory=list)  # eng yaxshisidan boshlab
 
+    confidence: float = 0.0               # 0..1: variantlar kelishuvi (haqiqat kafolati emas)
+    sha: str = ""                         # screenshot sha256
+
     @property
     def best(self) -> str | None:
         return self.candidates[0] if self.candidates else None
+
+    @property
+    def uncertain(self) -> bool:
+        return not self.best or len(self.best) != PREFERRED_LEN or self.confidence < LOW_CONFIDENCE
 
 
 def _otsu_threshold(gray) -> int:
@@ -139,6 +148,20 @@ def _ranked(votes: dict[str, int], scores: dict[str, float]) -> list[str]:
     return sorted(scores, key=lambda c: (scores[c] + votes[c] * 0.5), reverse=True)
 
 
+def _confidence(votes: dict[str, int], scores: dict[str, float]) -> float:
+    order = _ranked(votes, scores)
+    if not order:
+        return 0.0
+    top = order[0]
+    second = scores[order[1]] if len(order) > 1 else 0.0
+    return round(scores[top] / (scores[top] + second) * min(1.0, votes[top] / 4), 2)
+
+
+def _result(worked: bool, votes, scores, data: bytes) -> OcrResult:
+    return OcrResult(ok=worked, candidates=_ranked(votes, scores)[: 1 + MAX_ALTERNATIVES],
+                     confidence=_confidence(votes, scores), sha=hashlib.sha256(data).hexdigest())
+
+
 def read_id(data: bytes) -> OcrResult:
     """Rasm baytlaridan lobby ID nomzodlarini topadi (sinxron, thread'da chaqiring)."""
     try:
@@ -202,6 +225,24 @@ def read_id(data: bytes) -> OcrResult:
                 n += 1
 
         if not scores and worked:
+            # zaxira: autocontrast'siz kulrang. Yozuv rasmning 1% idan kam bo'lsa, cutoff=1 uni "yuvib" yuboradi.
+            from PIL import Image, ImageOps
+            raw = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("L")
+            k = min(3.0, max(1.0, 2400 / max(raw.size)))
+            raw = raw.resize((int(raw.width * k), int(raw.height * k)), Image.LANCZOS)
+            for img in (raw, ImageOps.invert(raw)):
+                for psm in (6, 11):
+                    try:
+                        d = pytesseract.image_to_data(
+                            img, config=f"--oem 1 --psm {psm}", output_type=Output.DICT, timeout=20
+                        )
+                    except RuntimeError:
+                        continue
+                    for cand, sc in _scan(d).items():
+                        scores[cand] = scores.get(cand, 0.0) + sc
+                        votes[cand] = votes.get(cand, 0) + 1
+
+        if not scores and worked:
             # zaxira: faqat raqamlar rejimi
             for name, img in variants[:2]:
                 try:
@@ -215,6 +256,6 @@ def read_id(data: bytes) -> OcrResult:
                     votes[cand] = votes.get(cand, 0) + 1
     except Exception:
         logging.exception("OCR xatosi")
-        return OcrResult(ok=worked, candidates=_ranked(votes, scores)[: 1 + MAX_ALTERNATIVES])
+        return _result(worked, votes, scores, data)
 
-    return OcrResult(ok=worked, candidates=_ranked(votes, scores)[: 1 + MAX_ALTERNATIVES])
+    return _result(worked, votes, scores, data)

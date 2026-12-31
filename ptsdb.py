@@ -72,6 +72,28 @@ def init() -> None:
             PRIMARY KEY(tid, num, sha)
         );
         CREATE INDEX IF NOT EXISTS i_players_tid ON t_players(tid, num);
+        CREATE TABLE IF NOT EXISTS pts_v14_match_log(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tid INTEGER NOT NULL,
+            match_id INTEGER NOT NULL,
+            num INTEGER NOT NULL,
+            action TEXT NOT NULL,
+            actor_id INTEGER NOT NULL DEFAULT 0,
+            rules_version INTEGER NOT NULL DEFAULT 0,
+            rules_json TEXT NOT NULL,
+            entries_json TEXT NOT NULL,
+            input_hash TEXT NOT NULL,
+            created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS pts_v14_shot_src(
+            tid INTEGER NOT NULL,
+            num INTEGER NOT NULL,
+            sha TEXT NOT NULL,
+            file_id TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'document',
+            PRIMARY KEY(tid, num, sha)
+        );
+        CREATE INDEX IF NOT EXISTS i_pts_v14_log ON pts_v14_match_log(tid, num);
         """
     )
     cols = {r[1] for r in conn.execute("PRAGMA table_info(t_tournaments)")}
@@ -112,6 +134,8 @@ def delete_tournament(tid: int) -> None:
     conn.execute("DELETE FROM t_players WHERE tid=?", (tid,))
     conn.execute("DELETE FROM t_pending WHERE tid=?", (tid,))
     conn.execute("DELETE FROM t_shots WHERE tid=?", (tid,))
+    conn.execute("DELETE FROM pts_v14_match_log WHERE tid=?", (tid,))
+    conn.execute("DELETE FROM pts_v14_shot_src WHERE tid=?", (tid,))
     conn.execute("DELETE FROM t_results WHERE match_id IN (SELECT id FROM t_matches WHERE tid=?)", (tid,))
     conn.execute("DELETE FROM t_matches WHERE tid=?", (tid,))
     conn.execute("DELETE FROM t_adjust WHERE tid=?", (tid,))
@@ -152,6 +176,10 @@ def rename_team(team_id: int, name: str) -> None:
 
 
 def delete_team(team_id: int) -> None:
+    team = get_team(team_id)
+    if team and team["slot"] > 0:     # o'chgan jamoaning o'yinchilari fragger ro'yxatida qolib ketmasin
+        conn.execute("DELETE FROM t_players WHERE tid=? AND slot=?", (team["tid"], team["slot"]))
+        conn.execute("DELETE FROM t_roster WHERE tid=? AND slot=?", (team["tid"], team["slot"]))
     conn.execute("DELETE FROM t_results WHERE team_id=?", (team_id,))
     conn.execute("DELETE FROM t_adjust WHERE team_id=?", (team_id,))
     conn.execute("DELETE FROM t_teams WHERE id=?", (team_id,))
@@ -173,19 +201,73 @@ def next_match_num(tid: int) -> int:
     return (row["m"] or 0) + 1
 
 
-def save_match(tid: int, num: int, entries, replace_mid: int | None = None) -> int:
-    """entries: [(team_id, place, kills)]. replace_mid berilsa, shu o'yin natijasi almashtiriladi."""
-    if replace_mid:
-        conn.execute("DELETE FROM t_results WHERE match_id=?", (replace_mid,))
-        mid = replace_mid
-    else:
-        mid = conn.execute("INSERT INTO t_matches(tid, num) VALUES(?, ?)", (tid, num)).lastrowid
-    conn.executemany(
-        "INSERT INTO t_results(match_id, team_id, place, kills) VALUES(?, ?, ?, ?)",
-        [(mid, t, p, k) for t, p, k in entries],
-    )
-    conn.commit()
-    return mid
+def validate_entries(tid: int, entries) -> list[tuple[int, int, int]]:
+    """Bazaga yozishdan oldingi qat'iy tekshiruv. Xatoda ValueError (hech narsa yozilmaydi)."""
+    ids = {t["id"] for t in teams(tid)}
+    out = [(int(t), int(p), int(k)) for t, p, k in entries]
+    if not out:
+        raise ValueError("Natija bo'sh")
+    if any(t not in ids for t, _, _ in out):
+        raise ValueError("Jamoa bu turnirga tegishli emas")
+    if len({t for t, _, _ in out}) != len(out):
+        raise ValueError("Bir jamoa ikki marta kiritilgan")
+    if len({p for _, p, _ in out}) != len(out):
+        raise ValueError("Bir o'rin ikki jamoaga berilgan")
+    if any(not 1 <= p <= ptscalc.MAX_SLOT for _, p, _ in out):
+        raise ValueError(f"O'rin 1-{ptscalc.MAX_SLOT} oralig'ida bo'lishi kerak")
+    if any(not 0 <= k <= 400 for _, _, k in out):
+        raise ValueError("Kill soni noto'g'ri")
+    return out
+
+
+def _log_match(tid: int, mid: int, num: int, action: str, entries, actor_id: int) -> None:
+    """Tranzaksiya ichida chaqiriladi (commit qilmaydi)."""
+    import hashlib
+    import json
+    rules = json.dumps(ptscalc.normalize_rules(_rules(tid)), sort_keys=True)
+    data = json.dumps(sorted([list(e) for e in entries]))
+    conn.execute(
+        "INSERT INTO pts_v14_match_log(tid,match_id,num,action,actor_id,rules_version,rules_json,entries_json,input_hash)"
+        " VALUES(?,?,?,?,?,?,?,?,?)",
+        (tid, mid, num, action, actor_id, rules_version(tid), rules, data,
+         hashlib.sha256((rules + data).encode()).hexdigest()))
+
+
+def rules_version(tid: int) -> int:
+    """Turnirning joriy reglament versiyasi (0 = standart, hali o'zgartirilmagan)."""
+    try:
+        row = conn.execute("SELECT MAX(version) AS v FROM pts_rulesets WHERE scope='legacy' AND tournament_id=?",
+                           (tid,)).fetchone()
+    except Exception:          # migratsiyalarsiz (faqat ptsdb.init) muhit
+        return 0
+    return row["v"] or 0
+
+
+def save_match(tid: int, num: int, entries, replace_mid: int | None = None, actor_id: int = 0) -> int:
+    """entries: [(team_id, place, kills)]. replace_mid berilsa, shu o'yin natijasi almashtiriladi. Atomik."""
+    with getattr(conn, "lock", nullcontext()):
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            entries = validate_entries(tid, entries)
+            if replace_mid:
+                m = conn.execute("SELECT * FROM t_matches WHERE id=? AND tid=?", (replace_mid, tid)).fetchone()
+                if not m:
+                    raise ValueError("Tahrirlanayotgan match topilmadi")
+                mid, num = replace_mid, m["num"]
+                conn.execute("DELETE FROM t_results WHERE match_id=?", (mid,))
+            else:
+                if conn.execute("SELECT 1 FROM t_matches WHERE tid=? AND num=?", (tid, num)).fetchone():
+                    raise ValueError(f"Match {num} allaqachon tasdiqlangan")
+                mid = conn.execute("INSERT INTO t_matches(tid, num) VALUES(?, ?)", (tid, num)).lastrowid
+            conn.executemany("INSERT INTO t_results(match_id, team_id, place, kills) VALUES(?, ?, ?, ?)",
+                             [(mid, t, p, k) for t, p, k in entries])
+            _log_match(tid, mid, num, "manual_replace" if replace_mid else "manual", entries, actor_id)
+            conn.commit()
+            return mid
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def delete_match(mid: int) -> None:
@@ -193,6 +275,9 @@ def delete_match(mid: int) -> None:
     if m:
         conn.execute("DELETE FROM t_players WHERE tid=? AND num=?", (m["tid"], m["num"]))
         conn.execute("DELETE FROM t_shots WHERE tid=? AND num=?", (m["tid"], m["num"]))
+        conn.execute("DELETE FROM pts_v14_shot_src WHERE tid=? AND num=?", (m["tid"], m["num"]))
+        _log_match(m["tid"], mid, m["num"], "delete",
+                   [(r["team_id"], r["place"], r["kills"]) for r in match_results(mid)], 0)
     conn.execute("DELETE FROM t_results WHERE match_id=?", (mid,))
     conn.execute("DELETE FROM t_matches WHERE id=?", (mid,))
     conn.commit()
@@ -400,12 +485,14 @@ def shot_match(tid: int, sha: str):
     return row["num"] if row else None
 
 
-def commit_match(tid: int, num: int, entries, players, roster: dict, shas, replace_mid: int | None = None) -> int:
+def commit_match(tid: int, num: int, entries, players, roster: dict, shas, replace_mid: int | None = None,
+                 actor_id: int = 0, sources=None) -> int:
     with getattr(conn, "lock", nullcontext()):          # boshqa oqim tranzaksiya o'rtasiga kira olmasin
-        return _commit_match(tid, num, entries, players, roster, shas, replace_mid)
+        return _commit_match(tid, num, entries, players, roster, shas, replace_mid, actor_id, sources)
 
 
-def _commit_match(tid: int, num: int, entries, players, roster: dict, shas, replace_mid: int | None = None) -> int:
+def _commit_match(tid: int, num: int, entries, players, roster: dict, shas, replace_mid: int | None = None,
+                  actor_id: int = 0, sources=None) -> int:
     """Tasdiqlangan matchni BITTA atomik tranzaksiyada yozadi.
 
     entries: [(team_id, place, kills)]; players: [(slot, nik, kills)]; roster: {slot: [nik]};
@@ -416,6 +503,7 @@ def _commit_match(tid: int, num: int, entries, players, roster: dict, shas, repl
     conn.commit()
     conn.execute("BEGIN IMMEDIATE")
     try:
+        entries = validate_entries(tid, entries)
         if replace_mid:
             m = conn.execute("SELECT * FROM t_matches WHERE id=? AND tid=?", (replace_mid, tid)).fetchone()
             if not m:
@@ -427,6 +515,10 @@ def _commit_match(tid: int, num: int, entries, players, roster: dict, shas, repl
             if conn.execute("SELECT 1 FROM t_matches WHERE tid=? AND num=?", (tid, num)).fetchone():
                 raise ValueError(f"Match {num} allaqachon tasdiqlangan")
             mid = conn.execute("INSERT INTO t_matches(tid, num) VALUES(?, ?)", (tid, num)).lastrowid
+        for h in shas:
+            used = conn.execute("SELECT num FROM t_shots WHERE tid=? AND sha=? AND num<>?", (tid, h, num)).fetchone()
+            if used:
+                raise ValueError(f"Bu screenshot Match {used['num']} da ishlatilgan")
         conn.executemany("INSERT INTO t_results(match_id, team_id, place, kills) VALUES(?, ?, ?, ?)",
                          [(mid, t, p, k) for t, p, k in entries])
         conn.execute("DELETE FROM t_players WHERE tid=? AND num=?", (tid, num))
@@ -434,6 +526,10 @@ def _commit_match(tid: int, num: int, entries, players, roster: dict, shas, repl
                          [(tid, num, s, n, k) for s, n, k in players])
         conn.execute("DELETE FROM t_shots WHERE tid=? AND num=?", (tid, num))
         conn.executemany("INSERT OR IGNORE INTO t_shots(tid, num, sha) VALUES(?, ?, ?)", [(tid, num, h) for h in shas])
+        conn.execute("DELETE FROM pts_v14_shot_src WHERE tid=? AND num=?", (tid, num))
+        conn.executemany("INSERT OR IGNORE INTO pts_v14_shot_src(tid, num, sha, file_id, kind) VALUES(?,?,?,?,?)",
+                         [(tid, num, x["sha"], x["file_id"], x.get("kind", "document")) for x in sources or []])
+        _log_match(tid, mid, num, "ocr_replace" if replace_mid else "ocr", entries, actor_id)
         for slot, names in roster.items():
             conn.execute(
                 "INSERT INTO t_roster(tid, slot, players) VALUES(?, ?, ?) "
@@ -444,3 +540,116 @@ def _commit_match(tid: int, num: int, entries, players, roster: dict, shas, repl
     except Exception:
         conn.rollback()
         raise
+
+
+# ---------- V14: dublikat, audit, tarix, tashqi interfeys ----------
+
+def match_signatures(tid: int) -> dict[int, list[tuple[int, int, int]]]:
+    """{match raqami: [(team_id, place, kills)]} - bir xil natijani aniqlash uchun."""
+    out: dict[int, list] = {}
+    for r in all_results(tid):
+        out.setdefault(r["num"], []).append((r["team_id"], r["place"], r["kills"]))
+    return {n: sorted(v) for n, v in out.items()}
+
+
+def find_same_result(tid: int, entries, exclude_num: int | None = None) -> int | None:
+    sig = sorted((int(t), int(p), int(k)) for t, p, k in entries)
+    for num, other in sorted(match_signatures(tid).items()):
+        if num != exclude_num and other == sig:
+            return num
+    return None
+
+
+def shot_sources(tid: int, num: int):
+    """Tasdiqlangan matchning original screenshotlari (Telegram file_id)."""
+    return conn.execute("SELECT * FROM pts_v14_shot_src WHERE tid=? AND num=? ORDER BY rowid", (tid, num)).fetchall()
+
+
+def match_log(tid: int, limit: int = 50):
+    return conn.execute("SELECT * FROM pts_v14_match_log WHERE tid=? ORDER BY id DESC LIMIT ?", (tid, limit)).fetchall()
+
+
+def correction_history(tid: int, limit: int = 15):
+    """Qo'lda tuzatishlar (eski -> yangi qiymat)."""
+    try:
+        return conn.execute(
+            "SELECT * FROM pts_result_audit WHERE tournament_id=? AND source='manual' AND old_value IS NOT new_value "
+            "AND old_value IS NOT NULL ORDER BY id DESC LIMIT ?", (tid, limit)).fetchall()
+    except Exception:
+        return []
+
+
+def audit_tournament(tid: int) -> list[str]:
+    """Saqlangan ma'lumotdagi nomuvofiqliklar ro'yxati (bo'sh = muammo topilmadi). Hech narsani o'zgartirmaydi."""
+    problems: list[str] = []
+    by_id = {t["id"]: t for t in teams(tid)}
+    nums = [m["num"] for m in matches(tid)]
+    for n in sorted({n for n in nums if nums.count(n) > 1}):
+        problems.append(f"Match {n} ikki marta yozilgan")
+    for m in matches(tid):
+        rows = match_results(m["id"])
+        if not rows:
+            problems.append(f"Match {m['num']}: natija yo'q")
+            continue
+        places = [r["place"] for r in rows]
+        for p in sorted({p for p in places if places.count(p) > 1}):
+            problems.append(f"Match {m['num']}: Top {p} takrorlangan")
+        if any(not 1 <= p <= ptscalc.MAX_SLOT for p in places):
+            problems.append(f"Match {m['num']}: o'rin oraliqdan tashqarida")
+        if any(r["kills"] < 0 for r in rows):
+            problems.append(f"Match {m['num']}: manfiy kill")
+        if any(r["team_id"] not in by_id for r in rows):
+            problems.append(f"Match {m['num']}: o'chirilgan jamoaga tegishli natija bor")
+        players: dict[int, int] = {}
+        for p in conn.execute("SELECT slot, kills FROM t_players WHERE tid=? AND num=?", (tid, m["num"])):
+            players[p["slot"]] = players.get(p["slot"], 0) + p["kills"]
+        for r in rows:
+            t = by_id.get(r["team_id"])
+            if t and t["slot"] in players and players[t["slot"]] != r["kills"]:
+                problems.append(f"Match {m['num']}: {t['name']} kill {r['kills']}, o'yinchilar yig'indisi {players[t['slot']]}")
+    return problems
+
+
+def fingerprint(tid: int) -> str:
+    """Umumiy jadval barmoq izi: bir xil ma'lumot va reglament har doim bir xil qiymat beradi."""
+    import hashlib
+    import json
+    rows = [[r["slot"], r["mp"], r["cd"], r["pp"], r["kp"], r["bonus"], r["tt"], r["pos"]] for r in standings_of(tid)]
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16]
+
+
+def export_standings(tid: int) -> dict:
+    """Tashqi modullar (V13 turnir/jamoa) uchun barqaror, faqat o'qiladigan ko'rinish."""
+    t = get_tournament(tid)
+    if not t:
+        raise ValueError("Turnir topilmadi")
+    return {"schema": 1, "tournament_id": tid, "owner_id": t["user_id"], "title": t["title"],
+            "matches": len(matches(tid)), "rules_version": rules_version(tid),
+            "rules": ptscalc.normalize_rules(_rules(tid)), "fingerprint": fingerprint(tid),
+            "standings": [{k: r[k] for k in ("pos", "slot", "name", "mp", "cd", "pp", "kp", "bonus", "tt")}
+                          for r in standings_of(tid)]}
+
+
+def import_teams(tid: int, actor_id: int, pairs) -> int:
+    """Tashqi moduldan jamoalarni [(slot, nom)] ko'rinishida kiritish. Faqat turnir egasi. Atomik tekshiruv."""
+    t = get_tournament(tid)
+    if not t or t["user_id"] != actor_id:
+        raise PermissionError("Turnir topilmadi yoki ruxsat yo'q")
+    clean = [(int(s), str(n).strip()[:40]) for s, n in pairs]
+    if any(not 1 <= s <= ptscalc.MAX_SLOT or not n for s, n in clean) or len({s for s, _ in clean}) != len(clean):
+        raise ValueError("Slot yoki nom noto'g'ri")
+    for slot, name in clean:
+        set_team(tid, slot, name)
+    return len(clean)
+
+
+def record_name_fix(tid: int, actor_id: int, slot: int, old: str, new: str) -> None:
+    """Jamoa nomi tuzatilishini tarixga yozadi (migratsiyasiz muhitda jim o'tadi)."""
+    if old == new:
+        return
+    try:
+        from esports_db import record_result_edit
+        record_result_edit(tid, None, actor_id, f"team[{slot}].name", old, new, "manual")
+    except Exception:
+        import logging
+        logging.exception("nom tuzatish tarixi yozilmadi: tid=%s slot=%s", tid, slot)

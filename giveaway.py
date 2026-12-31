@@ -18,6 +18,7 @@ import db
 import migrations
 import notifier
 import perms
+import v13_schema
 
 TZ = ZoneInfo("Asia/Tashkent")
 DEFAULT_WEEKLY = 7
@@ -121,6 +122,7 @@ def create(owner_id: int, d: dict, now: datetime | None = None, admin_bypass: bo
     err = validate_new(d, now)
     if err:
         return False, err, None
+    v13_schema.ensure()
     with migrations.tx(db.conn):
         if not admin_bypass:
             if weekly_used(owner_id, now) >= weekly_limit(owner_id):
@@ -136,6 +138,9 @@ def create(owner_id: int, d: dict, now: datetime | None = None, admin_bypass: bo
              d.get("post_text", ""), d.get("button_text", "🎁 Qatnashish"), int(d["winners_count"]), d["ends_at"],
              _utc(now or datetime.now(timezone.utc))))
         gid = cur.lastrowid
+        need = max(0, min(int(d.get("min_referrals", 0)), 100))
+        if need:
+            db.conn.execute("INSERT INTO v13_giveaway_rules(giveaway_id,min_referrals) VALUES(?,?)", (gid, need))
         for ch in d.get("channels", []):
             db.conn.execute("INSERT OR IGNORE INTO giveaway_channels(giveaway_id, chat_id, title, url) VALUES(?, ?, ?, ?)",
                             (gid, ch["chat_id"], ch["title"], ch["url"]))
@@ -184,8 +189,30 @@ def is_open(g, now: datetime | None = None) -> bool:
     return bool(g) and g["status"] == "active" and parse_utc(g["ends_at"]) > (now or datetime.now(timezone.utc))
 
 
+def min_referrals(gid: int) -> int:
+    v13_schema.ensure()
+    row = db.conn.execute("SELECT min_referrals FROM v13_giveaway_rules WHERE giveaway_id=?", (gid,)).fetchone()
+    return row["min_referrals"] if row else 0
+
+
+def referrals_since(gid: int, uid: int) -> int:
+    """Konkurs yaratilgandan keyin taklif qilingan va hozir haqiqiy referallar."""
+    return db.conn.execute("SELECT COUNT(*) FROM referrals r JOIN giveaways g ON g.id=? WHERE r.referrer_id=? "
+                           "AND r.status='valid' AND r.invited_at>=g.created", (gid, uid)).fetchone()[0]
+
+
+def eligible(gid: int, uid: int) -> bool:
+    """Kanaldan tashqari shartlar: bloklanmagan va referal sharti bajarilgan."""
+    u = db.conn.execute("SELECT banned FROM users WHERE id=?", (uid,)).fetchone()
+    if u and u["banned"]:
+        return False
+    need = min_referrals(gid)
+    return not need or referrals_since(gid, uid) >= need
+
+
 def join(gid: int, uid: int, username: str | None, now: datetime | None = None) -> str:
-    """'joined' | 'already' | 'closed' | 'own' | 'banned'. Kanal obunasi chaqiruvchi tomonidan oldindan tekshiriladi."""
+    """'joined' | 'already' | 'closed' | 'own' | 'banned' | 'referrals'. Kanal obunasi oldindan tekshiriladi."""
+    v13_schema.ensure()
     with migrations.tx(db.conn):
         g = get(gid)
         if not is_open(g, now):
@@ -195,6 +222,8 @@ def join(gid: int, uid: int, username: str | None, now: datetime | None = None) 
         u = db.conn.execute("SELECT banned FROM users WHERE id=?", (uid,)).fetchone()
         if u and u["banned"]:
             return "banned"
+        if not has_joined(gid, uid) and not eligible(gid, uid):
+            return "referrals"
         cur = db.conn.execute(
             "INSERT OR IGNORE INTO giveaway_participants(giveaway_id, user_id, username) VALUES(?, ?, ?)",
             (gid, uid, username))
@@ -257,6 +286,9 @@ def save_winners(gid: int, winner_ids: list[int], actor: int | None) -> bool:
         g = get(gid)
         if not g or g["status"] != "finishing":
             return False
+        joined = {r[0] for r in db.conn.execute(
+            "SELECT user_id FROM giveaway_participants WHERE giveaway_id=?", (gid,))}
+        winner_ids = [u for u in dict.fromkeys(winner_ids) if u in joined]
         for place, uid in enumerate(winner_ids, 1):
             db.conn.execute("INSERT OR IGNORE INTO giveaway_winners(giveaway_id, user_id, place, draw_no) VALUES(?, ?, ?, 1)",
                             (gid, uid, place))
@@ -277,6 +309,10 @@ def replace_winner(gid: int, old_uid: int, new_uid: int, admin_id: int, reason: 
     elif not perms.has_perm(admin_id, "giveaway"):
         return False, "Ruxsat yo'q."
     with migrations.tx(db.conn):
+        if not has_joined(gid, new_uid):
+            return False, "Yangi g'olib ishtirokchilar ro'yxatida yo'q."
+        if db.conn.execute("SELECT 1 FROM giveaway_winners WHERE giveaway_id=? AND user_id=?", (gid, new_uid)).fetchone():
+            return False, "Bu ishtirokchi allaqachon g'olib bo'lgan."
         w = db.conn.execute("SELECT * FROM giveaway_winners WHERE giveaway_id=? AND user_id=? AND status='active'",
                             (gid, old_uid)).fetchone()
         if not w:
@@ -373,7 +409,9 @@ def edit(gid: int, actor: int, field: str, value, now: datetime | None = None) -
 # ---------- shikoyat ----------
 
 def complain(gid: int, uid: int, reason: str = "") -> tuple[str, int]:
-    """('ok'|'dup', jami shikoyatlar soni)."""
+    """('ok'|'dup'|'missing', jami shikoyatlar soni)."""
+    if not get(gid):
+        return "missing", 0
     cur = db.conn.execute("INSERT OR IGNORE INTO giveaway_complaints(giveaway_id, user_id, reason) VALUES(?, ?, ?)",
                           (gid, uid, reason[:300]))
     if cur.rowcount:
@@ -381,6 +419,35 @@ def complain(gid: int, uid: int, reason: str = "") -> tuple[str, int]:
     db.conn.commit()
     n = db.conn.execute("SELECT COUNT(*) FROM giveaway_complaints WHERE giveaway_id=?", (gid,)).fetchone()[0]
     return ("ok" if cur.rowcount else "dup"), n
+
+
+# ---------- g'olib tasdig'i va tarix ----------
+
+def reply_winner(gid: int, uid: int, accept: bool) -> tuple[bool, str]:
+    """Faol g'olib sovrinni bir marta tasdiqlaydi yoki rad etadi."""
+    v13_schema.ensure()
+    with migrations.tx(db.conn):
+        if not any(w["user_id"] == uid for w in winners_of(gid)):
+            return False, "Siz bu konkursning faol g'olibi emassiz."
+        answer = "confirmed" if accept else "declined"
+        n = db.conn.execute("INSERT OR IGNORE INTO v13_winner_replies(giveaway_id,user_id,answer) VALUES(?,?,?)",
+                            (gid, uid, answer)).rowcount
+        if not n:
+            return False, "Javobingiz allaqachon qabul qilingan."
+        event(gid, "winner_" + answer, str(uid), uid)
+    return True, "Tasdiqlandi." if accept else "Rad etildi. Tashkilotchi qayta tanlashi mumkin."
+
+
+def winner_replies(gid: int) -> dict:
+    v13_schema.ensure()
+    return {r["user_id"]: r["answer"] for r in db.conn.execute(
+        "SELECT user_id,answer FROM v13_winner_replies WHERE giveaway_id=?", (gid,))}
+
+
+def history(gid: int, limit: int = 25):
+    """Muhim amallar tarixi (har bir qatnashishsiz)."""
+    return db.conn.execute("SELECT * FROM giveaway_events WHERE giveaway_id=? AND event!='joined' "
+                           "ORDER BY id DESC LIMIT ?", (gid, limit)).fetchall()
 
 
 # ---------- ro'yxatlar ----------

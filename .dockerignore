@@ -9,3 +9,8 @@ tests
 backup-tmp.db
 
 .envx
+*.db
+*.db-*
+*.session
+.env.*
+backups

@@ -42,6 +42,7 @@ class RegistrationMiddleware(BaseMiddleware):
             return await handler(event, data)
         if getattr(event, "successful_payment", None) is not None or getattr(event, "invoice_payload", None) is not None:   # to'lov: to'xtatilmaydi
             return await handler(event, data)
+        _remember_referral(event, user)
         lang = i18n.lang_of(user.id)
         row = reg.user_row(user.id)
         if row and row["banned"]:
@@ -60,6 +61,22 @@ class RegistrationMiddleware(BaseMiddleware):
                 return await handler(event, data)
             await event.answer(botcfg.tt("phone_required", lang)[:190], show_alert=True)
         return None
+
+
+def _remember_referral(event, user) -> None:
+    """`/start ref_<id>` ni obuna tekshiruvidan OLDIN yozadi: aks holda obuna middleware yangi foydalanuvchini
+    bazaga qo'shib /start ni to'xtatadi va referal yo'qoladi."""
+    parts = (getattr(event, "text", None) or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[0].startswith("/start"):
+        return
+    rid = referral.parse_payload(parts[1].strip())
+    if not rid or db.get_user(user.id) is not None:
+        return
+    try:
+        db.upsert_user(user.id, user.username, user.full_name)
+        referral.register_invite(rid, user.id, user.username, is_new_user=True)
+    except Exception:
+        logging.exception("referal havolasini yozib bo'lmadi")
 
 
 async def _deny(event, text: str) -> None:
@@ -104,7 +121,7 @@ async def handle_start(message: Message, state: FSMContext, bot: Bot, args: str 
         from guide import lang_kb
         await message.answer(i18n.PICK_TEXT, reply_markup=lang_kb())
         return
-    if _gw_id(payload):
+    if _gw_id(payload) or _team_code(payload):
         if reg.allowed(u.id):
             await open_payload(message, bot, payload)
             return
@@ -117,7 +134,17 @@ def _gw_id(payload: str):
     return giveaway.parse_payload(payload)
 
 
+def _team_code(payload: str) -> str:
+    """`tm_<code>`: jamoaga taklif havolasi."""
+    code = payload[3:] if payload.startswith("tm_") else ""
+    return code if code and len(code) <= 32 else ""
+
+
 async def open_payload(message: Message, bot: Bot, payload: str) -> None:
+    if _team_code(payload):
+        import esports
+        await esports.open_invite(message, _team_code(payload), message.chat.id)
+        return
     gid = _gw_id(payload)
     if gid:
         import giveaway_ui
@@ -156,7 +183,7 @@ async def got_contact(message: Message, bot: Bot):
         logging.exception("ro'yxatdan o'tgach obunani tekshirib bo'lmadi")
     await message.answer(botcfg.tt("phone_ok", lang, name=_name(u)), reply_markup=main_kb(u.id))
     payload = reg.pop_payload(u.id)
-    if _gw_id(payload):
+    if _gw_id(payload) or _team_code(payload):
         await open_payload(message, bot, payload)
     else:
         await botcfg.send(message, "welcome", reply_markup=main_kb(u.id), lang=lang, name=_name(u))

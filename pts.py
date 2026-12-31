@@ -22,7 +22,7 @@ import ptsdb
 import ptsrender
 from common import (BTN_BACK, BTN_PTS, BTN_PTS_CALC, BTN_PTS_DESIGN, BTN_PTS_DL, BTN_PTS_REG, BTN_PTS_TOP, NOT_SPECIAL, REGLAMENT_URL,
                     HostOnly, ibtn, is_admin, rbtn)
-from slotparse import clean_team_name, parse_team_list
+from slotparse import clean_manual_name, clean_team_name, parse_team_list, team_key
 
 router = Router()
 router.message.filter(HostOnly())
@@ -219,6 +219,7 @@ def tour_view(t, note: str = ""):
         [B("👥 Jamoalar", f"pt:teams:{tid}", "primary"), B("📊 Jadval", f"pt:table:{tid}", "primary")],
         [B("🎁 Bonus/Jarima", f"pt:bonus:{tid}", "primary"), B("✏️ Matchlar", f"pt:mlist:{tid}", "primary")],
         [B("📜 Reglament", f"pt:reg:{tid}", "primary"), B(f"🎮 O'yinlar soni: {t['total']}", f"pt:total:{tid}")],
+        [B("🔍 Audit va tarix", f"pt:audit:{tid}")],
         [B("🗑 O'chirish", f"pt:del:{tid}", "danger")],
         [B("⬅️ Orqaga", "pt:list")],
     )
@@ -347,7 +348,7 @@ async def got_team_one(message: Message, state: FSMContext):
     if not name:
         await message.answer("Nom topilmadi. Jamoa nomini yozing.")
         return
-    same = [t for t in ptsdb.teams(d["tid"]) if t["name"].lower() == name.lower() and t["slot"] != d["slot"]]
+    same = [t for t in ptsdb.teams(d["tid"]) if team_key(t["name"]) == team_key(name) and t["slot"] != d["slot"]]
     await state.update_data(pend=name)
     if same:
         await message.answer(
@@ -388,9 +389,9 @@ def bulk_view(d: dict, note: str = ""):
     others = [t for t in ptsdb.teams(tid) if t["slot"] not in slots_new]
     counts: dict[str, list[int]] = {}
     for s, n in pairs:
-        counts.setdefault(n.lower(), []).append(s)
+        counts.setdefault(team_key(n), []).append(s)
     for t in others:
-        counts.setdefault(t["name"].lower(), []).append(t["slot"])
+        counts.setdefault(team_key(t["name"]), []).append(t["slot"])
     dups = {k: v for k, v in counts.items() if len(v) > 1}
     lines = "\n".join(f"{s} · {e(n)}" for s, n in sorted(pairs))
     text = f"<b>Tekshiring: {len(pairs)} ta jamoa</b>\n\n{lines}"
@@ -402,7 +403,8 @@ def bulk_view(d: dict, note: str = ""):
     if note:
         text = note + "\n\n" + text
     if dups and not d.get("dupok"):
-        names = ", ".join(e(next(n for _, n in pairs if n.lower() == k)) for k in dups)
+        names = ", ".join(e(next(n for _, n in pairs if team_key(n) == k)) for k in dups
+                          if any(team_key(n) == k for _, n in pairs))
         text += (f"\n\n⚠️ <b>Takror nomlar:</b> {names}\nXato yozmadingizmi? Rostdan ham bir xil bo'lsa, "
                  "ikkinchisiga 2, uchinchisiga 3 qo'shaman.")
         kb = K(
@@ -458,12 +460,13 @@ async def got_team_edit(message: Message, state: FSMContext):
     if not team:
         await state.clear()
         return
-    name = clean_team_name(message.text)
+    name = clean_manual_name(message.text)
     if not name:
         await message.answer("Nom topilmadi. Yangi nomni yozing.")
         return
     taken = {t["name"].lower() for t in ptsdb.teams(team["tid"]) if t["id"] != team["id"]}
     final = ptscalc.unique_name(name, taken)
+    ptsdb.record_name_fix(team["tid"], message.from_user.id, team["slot"], team["name"], final)
     ptsdb.rename_team(team["id"], final)
     await state.clear()
     note = f"✅ Saqlandi: {team['slot']} · <b>{e(final)}</b>"
@@ -576,6 +579,7 @@ def reg_view(t):
     lines = ", ".join(f"Top{i}={p}" for i, p in enumerate(places, 1))
     text = (f"<b>📜 Reglament · {e(t['title'])}</b>\n\n"
             f"O'rin ochkolari: {lines}, qolganlari 0\n1 kill = <b>{kill}</b> pts\n"
+            f"Tie-break: {' > '.join(ptscalc.tie_break(r))}\n"
             f"{'(standart reglament)' if not r else '(o`zgartirilgan)'}\n\n"
             "Reglamentlar kanalida: @tournament_reglament")
     tid = t["id"]
@@ -867,6 +871,13 @@ async def dispatch(cb: CallbackQuery, state: FSMContext, uid: int, act: str, a: 
         await show(cb, *list_view(uid))
         return "O'chirildi"
 
+    if act == "audit":
+        t = own(uid, int(a[0]))
+        if not t:
+            return STALE
+        await show(cb, *audit_view(t))
+        return
+
     # ----- jamoalar -----
     if act in ("teams", "addone", "addbulk", "ss", "tedit", "te", "ten", "ted", "tedok"):
         return await teams_actions(cb, state, uid, act, a)
@@ -875,7 +886,7 @@ async def dispatch(cb: CallbackQuery, state: FSMContext, uid: int, act: str, a: 
 
     # ----- o'yinlar -----
     if act in ("match", "mt", "mk", "mko", "mback", "mprev", "mfin", "mfinok", "mcancel",
-               "mlist", "mo", "mre", "mdel", "mdelok", "mrow", "mconf", "medit", "me", "mx", "my", "mdone"):
+               "mlist", "mo", "mshots", "mre", "mdel", "mdelok", "mrow", "mconf", "medit", "me", "mx", "my", "mdone"):
         return await match_actions(cb, state, uid, act, a)
     if act in ("dl", "dlm", "dlg", "file", "reg", "regedit", "regreset", "top", "tf", "tfm", "dz", "dzs", "total", "tot", "tp"):
         return await extra_actions(cb, state, uid, act, a)
@@ -1135,17 +1146,29 @@ async def match_actions(cb, state, uid, act, a):
         kb.append([B("⬅️ Orqaga", f"pt:open:{t['id']}")])
         await show(cb, "<b>✏️ Qaysi o'yinni ko'ramiz?</b>", K(*kb))
         return
-    if act in ("mo", "mdel", "mdelok", "mrow"):
+    if act in ("mo", "mshots", "mdel", "mdelok", "mrow"):
         m = ptsdb.get_match(int(a[0]))
         t = own(uid, m["tid"]) if m else None
         if not t:
             return STALE
+        if act == "mshots":
+            srcs = ptsdb.shot_sources(t["id"], m["num"])
+            if not srcs:
+                return "Bu matchning original rasmlari saqlanmagan."
+            for n, s in enumerate(srcs, 1):
+                send = cb.message.answer_photo if s["kind"] == "photo" else cb.message.answer_document
+                try:
+                    await send(s["file_id"], caption=f"Match {m['num']} · original {n}/{len(srcs)}")
+                except TelegramBadRequest:
+                    await cb.message.answer(f"{n}-rasmni Telegram'dan olib bo'lmadi.")
+            return
         if act == "mo":
             teams = as_dicts(ptsdb.teams(t["id"]))
             rows = ptscalc.match_rows(teams, as_dicts(ptsdb.match_results(m["id"])), rules_of(t["id"]))
             lines = "\n".join(f"{r['place']:>2}. {r['name'][:18]:<18} {r['kills']:>2}k  {r['pts']:>2} pts" for r in rows)
             await show(cb, f"<b>Match {m['num']}</b>\n\n<pre>{escape(lines)}</pre>", K(
                 [B("✏️ Qatorni tahrirlash", f"pt:mrow:{m['id']}", "success")],
+                [B("🖼 Original rasmlar", f"pt:mshots:{m['id']}")],
                 [B("🔁 Qayta kiritish", f"pt:mre:{m['id']}", "primary"),
                  B("🗑 O'chirish", f"pt:mdel:{m['id']}", "danger")],
                 [B("⬅️ Orqaga", f"pt:mlist:{t['id']}")],
@@ -1272,7 +1295,14 @@ async def confirm_actions(cb, state, uid, act, a):
         if None in ids or len(set(ids)) != len(ids):
             return "Aniqlanmagan yoki takror jamoa bor. Tahrirlang."
         entries = [(r[0], i + 1, int(r[1])) for i, r in enumerate(rows)]
-        ptsdb.save_match(t["id"], d["mnum"], entries, d.get("replace"))
+        old = ({r["team_id"]: (r["place"], r["kills"]) for r in ptsdb.match_results(d["replace"])}
+               if d.get("replace") else {})
+        try:
+            mid = ptsdb.save_match(t["id"], d["mnum"], entries, d.get("replace"), actor_id=uid)
+        except ValueError as err:
+            return f"Saqlanmadi: {err}"
+        if old:
+            _audit_manual(t["id"], mid, uid, old, entries)
         activity.log(t["user_id"], "pts", f"{t['title']} · match {d['mnum']}", str(t["id"]))
         if d.get("players"):
             by = {x["id"]: x["slot"] for x in ptsdb.teams(t["id"])}
@@ -1290,6 +1320,31 @@ async def confirm_actions(cb, state, uid, act, a):
             ))
         return
     return STALE
+
+
+def _audit_manual(tid: int, mid: int, uid: int, old: dict, entries) -> None:
+    """Tasdiqlangan matchni qo'lda o'zgartirish tarixi (eski -> yangi)."""
+    try:
+        from esports_db import record_result_edit
+        for team_id, place, kills in entries:
+            before = old.get(team_id, (None, None))
+            for field, a, b in (("place", before[0], place), ("kills", before[1], kills)):
+                if a != b:
+                    record_result_edit(tid, mid, uid, f"team_id={team_id}.{field}", a, b, "manual")
+    except Exception:
+        logging.exception("qo'lda tahrir tarixi yozilmadi: tid=%s", tid)
+
+
+def audit_view(t):
+    problems = ptsdb.audit_tournament(t["id"])
+    lines = "\n".join("⚠️ " + e(x) for x in problems[:20]) or "✅ Nomuvofiqlik topilmadi."
+    hist = "\n".join(
+        f"{e(r['created_at'][5:16])} · {e(r['field_path'])}: {e(r['old_value'])} → {e(r['new_value'])}"
+        for r in ptsdb.correction_history(t["id"], 12)) or "Hali yo'q."
+    rv = ptsdb.rules_version(t["id"])
+    text = (f"<b>🔍 Audit · {e(t['title'])}</b>\n\n{lines}\n\n<b>Qo'lda tuzatishlar (UTC):</b>\n{hist}\n\n"
+            f"Reglament versiyasi: {rv or 'standart'}\nJadval kodi: <code>{ptsdb.fingerprint(t['id'])}</code>")
+    return text[:4000], K([B("⬅️ Orqaga", f"pt:open:{t['id']}")])
 
 
 # ---------- yuklab olish, Top Fraggers, dizaynlar, o'yinlar soni ----------
@@ -1364,7 +1419,8 @@ async def extra_actions(cb, state, uid, act, a):
             await state.update_data(tid=t["id"])
             await show(cb, "✏️ <b>O'rin ochkolarini yozing</b> (probel yoki vergul bilan, 1-o'rindan boshlab).\n"
                            "Masalan: <code>10 6 5 4 3 2 1 1</code>\n"
-                           "Kill ochkosini o'zgartirish uchun 2-qatorga raqam yozing (masalan <code>1</code>).",
+                           "Kill ochkosini o'zgartirish uchun 2-qatorga raqam yozing (masalan <code>1</code>).\n"
+                           "Ixtiyoriy 3-qator, tie-break: <code>total wins placement last_match</code>",
                        K([B("⬅️ Orqaga", f"pt:reg:{t['id']}")]))
             return
         await state.clear()
@@ -1544,7 +1600,15 @@ async def got_reg(message: Message, state: FSMContext):
     except (ValueError, IndexError):
         await message.answer("Format: <code>10 6 5 4 3 2 1 1</code> (1–25 ta son, 0–100). 2-qatorda kill ochkosi (ixtiyoriy).")
         return
-    ptsdb.save_ruleset(t["id"], message.from_user.id, {"place": places, "kill": kill})
+    new_rules = {"place": places, "kill": kill}
+    ties = [x for x in _re.split(r"[\s,;>]+", lines[2].strip().lower()) if x] if len(lines) > 2 else \
+        (rules_of(t["id"]) or {}).get("tie_break")
+    if ties:
+        if any(x not in ptscalc.TIE_NAMES for x in ties):
+            await message.answer("Tie-break so'zlari: " + ", ".join(ptscalc.TIE_NAMES))
+            return
+        new_rules["tie_break"] = ties
+    ptsdb.save_ruleset(t["id"], message.from_user.id, new_rules)
     await state.clear()
     text, kb = reg_view(t)
     await message.answer("✅ Saqlandi. Jadval shu reglament bo'yicha qayta hisoblanadi.\n\n" + text, reply_markup=kb)

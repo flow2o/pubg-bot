@@ -13,5 +13,6 @@ COPY . .
 
 # bot.db va .session_key shu papkada saqlanadi (Render'da doimiy disk ulanadi)
 ENV DATA_DIR=/data \
+    PYTHONUNBUFFERED=1 \
     OMP_THREAD_LIMIT=1
 CMD ["python", "bot.py"]

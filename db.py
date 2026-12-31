@@ -3,6 +3,8 @@ import sqlite3
 import threading
 from pathlib import Path
 
+import logsafe
+
 # DATA_DIR: bot.db va .session_key saqlanadigan papka (Render/Docker'da doimiy disk, masalan /data)
 DATA_DIR = Path(os.getenv("DATA_DIR") or Path(__file__).parent)
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -41,6 +43,12 @@ class LockedConnection(sqlite3.Connection):
 conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30, factory=LockedConnection)
 conn.row_factory = sqlite3.Row
 conn.execute("PRAGMA busy_timeout=30000")
+
+def tx():
+    """Atomik yozish bloki: `with db.tx(): ...` (BEGIN IMMEDIATE, xatoda ROLLBACK)."""
+    import migrations
+    return migrations.tx(conn)
+
 
 DEFAULT_NOTE = "Har ehtimolga qarshi screenshot olib qo‘ying !"
 DEFAULT_TEMPLATE = (
@@ -190,19 +198,21 @@ def get_role(uid: int) -> str:
 
 
 def set_role(uid: int, role: str) -> None:
-    conn.execute("INSERT OR IGNORE INTO users(id) VALUES(?)", (uid,))
-    conn.execute("UPDATE users SET role=? WHERE id=?", (role, uid))
-    try:  # user_roles / admin_users migratsiyadan keyin mavjud
-        conn.execute("DELETE FROM user_roles WHERE user_id=? AND role IN ('host','admin')", (uid,))
-        if role in ("host", "admin"):
-            conn.execute("INSERT OR IGNORE INTO user_roles(user_id, role) VALUES(?, ?)", (uid, role))
-        if role == "admin":
-            conn.execute("INSERT OR IGNORE INTO admin_users(user_id) VALUES(?)", (uid,))
-        else:
-            conn.execute("DELETE FROM admin_users WHERE user_id=?", (uid,))
-    except sqlite3.OperationalError:
-        pass
-    conn.commit()
+    """Rol uch jadvalda bir vaqtda (atomik) o'zgaradi."""
+    with tx():
+        conn.execute("INSERT OR IGNORE INTO users(id) VALUES(?)", (uid,))
+        conn.execute("UPDATE users SET role=? WHERE id=?", (role, uid))
+        have = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('user_roles','admin_users')")}
+        if "user_roles" in have:
+            conn.execute("DELETE FROM user_roles WHERE user_id=? AND role IN ('host','admin')", (uid,))
+            if role in ("host", "admin"):
+                conn.execute("INSERT OR IGNORE INTO user_roles(user_id, role) VALUES(?, ?)", (uid, role))
+        if "admin_users" in have:
+            if role == "admin":
+                conn.execute("INSERT OR IGNORE INTO admin_users(user_id) VALUES(?)", (uid,))
+            else:
+                conn.execute("DELETE FROM admin_users WHERE user_id=?", (uid,))
 
 
 def list_users(role: str):
@@ -356,18 +366,16 @@ def set_session(uid: int, encrypted: str) -> None:
 
 def clear_session(uid: int) -> None:
     """Sessiyani, avto yuborishni va tanlangan chatlarni o'chiradi."""
-    conn.execute("UPDATE users SET session='', autosend=0 WHERE id=?", (uid,))
-    conn.execute("DELETE FROM targets WHERE user_id=?", (uid,))
-    conn.commit()
+    with tx():
+        conn.execute("UPDATE users SET session='', autosend=0 WHERE id=?", (uid,))
+        conn.execute("DELETE FROM targets WHERE user_id=?", (uid,))
 
 
 def add_target(uid: int, chat_id: int, title: str) -> None:
     conn.execute(
-        "INSERT OR IGNORE INTO targets(user_id, chat_id, title) VALUES(?, ?, ?)",
+        "INSERT INTO targets(user_id, chat_id, title) VALUES(?, ?, ?) "
+        "ON CONFLICT(user_id, chat_id) DO UPDATE SET title=excluded.title",
         (uid, chat_id, title),
-    )
-    conn.execute(
-        "UPDATE targets SET title=? WHERE user_id=? AND chat_id=?", (title, uid, chat_id)
     )
     conn.commit()
 
@@ -527,7 +535,7 @@ def log_activity(uid: int, kind: str) -> None:
 
 
 def log_error(place: str, message: str) -> None:
-    conn.execute("INSERT INTO errors(place, message) VALUES(?, ?)", (place[:100], message[:1500]))
+    conn.execute("INSERT INTO errors(place, message) VALUES(?, ?)", (logsafe.redact(place)[:100], logsafe.redact(message)[:1500]))
     conn.commit()
 
 
@@ -541,6 +549,8 @@ def error_count(since_utc: str) -> int:
 
 def daily_counts(table: str, since_utc: str, offset_hours: int) -> dict:
     """{'YYYY-MM-DD': soni} (mahalliy kun bo'yicha). table: posts yoki users."""
+    if table not in ("posts", "users"):
+        raise ValueError("noma'lum jadval")
     col = "created" if table == "posts" else "joined"
     rows = conn.execute(
         f"SELECT date({col}, ?) d, COUNT(*) c FROM {table} WHERE {col}>=? GROUP BY d",

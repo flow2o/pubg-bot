@@ -27,6 +27,8 @@ except ImportError:  # pragma: no cover
 _CONFUSABLE_GROUPS = ["o0dqu", "il1j|!t", "s5", "z2", "b86", "rk", "xa", "cg"]
 _FOLD = {ch: grp[0] for grp in _CONFUSABLE_GROUPS for ch in grp}
 
+_CYR_LOOKALIKE = str.maketrans("аеорсухктмвнё", "aeopcyxktmbhe")   # aralash kirill/lotin niklar
+
 HIGH = 0.62          # jamoa ballining avtomatik qabul chegarasi
 MARGIN = 0.12        # birinchi va ikkinchi nomzod orasidagi minimal farq
 PLAYER_MIN = 0.62    # bitta nik shu darajadan past bo'lsa "mos emas"
@@ -39,7 +41,7 @@ def normalize(s: str) -> str:
 
 
 def fold(s: str) -> str:
-    return "".join(_FOLD.get(ch, ch) for ch in normalize(s))
+    return "".join(_FOLD.get(ch, ch) for ch in normalize(s).translate(_CYR_LOOKALIKE))
 
 
 def nick_sim(a: str, b: str) -> float:
@@ -90,7 +92,7 @@ def candidates(players: list[str], roster: dict[int, list[str]], exclude: set[in
     ex = exclude or set()
     out = [(slot, team_score(players, names)) for slot, names in roster.items() if slot not in ex]
     out = [(s, sc) for s, sc in out if sc > 0.0]
-    out.sort(key=lambda t: -t[1])
+    out.sort(key=lambda t: (-t[1], t[0]))          # teng ballda ham tartib barqaror
     return out
 
 

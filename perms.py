@@ -30,7 +30,7 @@ SUPER_ONLY = {"manage_admins"}
 def has_perm(uid: int, perm: str) -> bool:
     if is_super(uid):
         return True
-    if perm in SUPER_ONLY or not is_admin(uid):
+    if perm not in PERMS or not is_admin(uid):
         return False
     row = db.conn.execute(
         "SELECT granted FROM user_permissions WHERE user_id=? AND perm=?", (uid, perm)

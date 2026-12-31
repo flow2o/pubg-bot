@@ -17,10 +17,14 @@ import giveaway as gw
 import i18n
 import notifier
 import perms
+import referral
 from common import ADMIN_IDS, NOT_SPECIAL, home_row, ibtn, is_admin, rich
 
 router = Router()
 MAX_CHANNELS = 5
+WINNER_CHOICES = (1, 2, 3, 5, 10)
+REFERRAL_CHOICES = (0, 1, 3, 5, 10)
+_publishing: set[int] = set()
 
 
 class GWC(StatesGroup):
@@ -403,7 +407,8 @@ def draft_gw(d: dict, uid: int) -> dict:
     post = d.get("post_text", "").strip()
     title = next((line.strip(" #🎁\t") for line in post.splitlines() if line.strip()), "Konkurs")[:100]
     return {"owner_id": uid, "title": title, "description": d.get("description", ""), "prize": d.get("prize", ""),
-            "post_text": post, "winners_count": 1, "ends_at": d.get("ends_at"),
+            "post_text": post, "winners_count": d.get("winners_count", 1), "ends_at": d.get("ends_at"),
+            "min_referrals": d.get("min_referrals", 0),
             "button_text": "🎁 Qatnashish", "channels": d.get("channels", []),
             "publish_chat_id": d.get("publish_chat_id"), "publish_chat_title": d.get("publish_chat_title", ""),
             "media_type": d.get("media_type", ""), "media_file_id": d.get("media_file_id", "")}
@@ -436,9 +441,30 @@ async def show_preview(target: Message, state: FSMContext) -> None:
         await target.answer(f"⚠️ Postni ko'rsatib bo'lmadi: {escape(str(e))}\nMatndagi formatlashni tekshiring.", reply_markup=nav("preview"))
         return
     await state.update_data(accepted=True)
-    rows = [[ibtn("🚀 E'lon qilish", "success", callback_data="nx:gwc:go")]]
+    rows = [[ibtn(f"👥 G'oliblar: {d.get('winners_count', 1)}", callback_data="nx:gwc:wn"),
+             ibtn(f"🔗 Referal sharti: {d.get('min_referrals', 0)}", callback_data="nx:gwc:ref")],
+            [ibtn("🚀 E'lon qilish", "success", callback_data="nx:gwc:go")]]
     await target.answer("Hammasi to'g'rimi? «E'lon qilish» ni bosib, tashkilotchi qoidalariga rozilik bildirasiz: "
                         "sovrinni faqat siz berasiz, bot sovrinni bermaydi va kafolatlamaydi.", reply_markup=nav("preview", rows))
+
+
+@router.callback_query(F.data.in_({"nx:gwc:wn", "nx:gwc:ref"}), _state_is("preview"))
+async def gwc_options(cb: CallbackQuery, state: FSMContext):
+    d = await state.get_data()
+    key, choices = (("winners_count", WINNER_CHOICES) if cb.data.endswith("wn")
+                    else ("min_referrals", REFERRAL_CHOICES))
+    cur = d.get(key, choices[0])
+    new = choices[(choices.index(cur) + 1) % len(choices)] if cur in choices else choices[0]
+    await state.update_data(**{key: new})
+    d = await state.get_data()
+    rows = [[ibtn(f"👥 G'oliblar: {d.get('winners_count', 1)}", callback_data="nx:gwc:wn"),
+             ibtn(f"🔗 Referal sharti: {d.get('min_referrals', 0)}", callback_data="nx:gwc:ref")],
+            [ibtn("🚀 E'lon qilish", "success", callback_data="nx:gwc:go")]]
+    try:
+        await cb.message.edit_reply_markup(reply_markup=nav("preview", rows))
+    except Exception:
+        pass
+    await cb.answer("Referal sharti: konkurs boshlangandan keyingi haqiqiy takliflar" if key == "min_referrals" else None)
 
 
 @router.callback_query(F.data == "nx:gwc:noop")
@@ -466,11 +492,18 @@ async def gwc_publish(cb: CallbackQuery, state: FSMContext, bot: Bot):
     if not d.get("accepted"):
         await cb.answer("Avval qoidalarni qabul qiling.", show_alert=True)
         return
-    ok, msg, gid = gw.create(uid, draft_gw(d, uid), admin_bypass=is_admin(uid))
-    if not ok:
-        await cb.answer(msg[:190], show_alert=True)
+    if uid in _publishing:          # tugma ikki marta bosilsa ikkinchi konkurs yaratilmaydi
+        await cb.answer("E'lon qilinmoqda...")
         return
-    await state.clear()
+    _publishing.add(uid)
+    try:
+        ok, msg, gid = gw.create(uid, draft_gw(d, uid), admin_bypass=is_admin(uid))
+        if not ok:
+            await cb.answer(msg[:190], show_alert=True)
+            return
+        await state.clear()
+    finally:
+        _publishing.discard(uid)
     await cb.answer()
     err = await publish(bot, gid)
     if err:
@@ -531,7 +564,11 @@ async def open_giveaway(message: Message, bot: Bot, gid: int, uid: int) -> None:
             f"Holat: {gw.STATUS_UZ.get(g['status'], g['status'])}")
     report = [ibtn("🚩 Shikoyat qilish", callback_data=f"nx:gwj:rep:{gid}")]
     if g["status"] == "finished":
-        await message.answer(gw.result_text(g, gw.winners_of(gid)), reply_markup=kb_of([report]))
+        ws = gw.winners_of(gid)
+        rows = [report]
+        if any(w["user_id"] == uid for w in ws) and uid not in gw.winner_replies(gid):
+            rows.insert(0, confirm_row(gid))
+        await message.answer(gw.result_text(g, ws), reply_markup=kb_of(rows))
         return
     if not gw.is_open(g):
         await message.answer(info + "\n\nBu konkursga hozir qatnashib bo'lmaydi.", reply_markup=kb_of([report]))
@@ -544,6 +581,18 @@ async def open_giveaway(message: Message, bot: Bot, gid: int, uid: int) -> None:
         await message.answer(info + "\n\n✅ Siz allaqachon qatnashyapsiz. Omad!", reply_markup=kb_of([report]))
         return
     await try_join(message, bot, gid, uid, info, report)
+
+
+def confirm_row(gid: int) -> list:
+    return [ibtn("✅ Sovrinni tasdiqlayman", "success", callback_data=f"nx:gwj:ok:{gid}"),
+            ibtn("❌ Rad etaman", "danger", callback_data=f"nx:gwj:no:{gid}")]
+
+
+def notify_winner(g, uid: int) -> None:
+    """Navbatga qo'yadi (yuborilmasa qayta uriniladi). Tasdiqlash tugmalari havola orqali ochiladi."""
+    notifier.enqueue(uid, f"🏆 Tabriklaymiz! Siz «{escape(g['title'])}» konkursida g'olib bo'ldingiz!\n"
+                     f"Sovrin: <b>{escape(g['prize'])}</b>\nTashkilotchi: {escape(gw.who(g['owner_id']))}\n\n"
+                     f"✅ Tasdiqlash: {gw.deep_link(botinfo.username or 'bot', g['id'])}", "giveaway_win")
 
 
 async def try_join(message: Message, bot: Bot, gid: int, uid: int, info: str = "", report=None) -> None:
@@ -561,12 +610,20 @@ async def try_join(message: Message, bot: Bot, gid: int, uid: int, info: str = "
                          "kanallarda administrator qiling.", "giveaway_check_fail")
         await message.answer("⚠️ Hozir obunani tekshirib bo'lmadi. Birozdan keyin urinib ko'ring (tashkilotchiga xabar berildi).")
         return
+    need = gw.min_referrals(gid)
+    if need and not gw.has_joined(gid, uid) and gw.referrals_since(gid, uid) < need:
+        await message.answer(f"Qatnashish uchun konkurs boshlangandan beri <b>{need}</b> ta haqiqiy referal kerak "
+                             f"(sizda: {gw.referrals_since(gid, uid)}).\nHavolangiz: "
+                             f"<code>{escape(referral.link(botinfo.username or 'bot', uid))}</code>",
+                             reply_markup=kb_of([[ibtn("✅ Tekshirish", "success", callback_data=f"nx:gwj:chk:{gid}")]]))
+        return
     res = gw.join(gid, uid, db.get_username(uid))
     if res == "joined":
         schedule_refresh(bot, gid)
     texts = {"joined": "✅ Siz konkursga muvaffaqiyatli qo'shildingiz! Omad tilaymiz 🍀",
              "already": "Siz allaqachon qatnashyapsiz.", "closed": "Konkurs yopilgan.",
-             "own": "Tashkilotchi o'z konkursida qatnasha olmaydi.", "banned": "Siz qatnasha olmaysiz."}
+             "own": "Tashkilotchi o'z konkursida qatnasha olmaydi.", "banned": "Siz qatnasha olmaysiz.",
+             "referrals": "Referal sharti hali bajarilmagan."}
     await message.answer(texts[res])
 
 
@@ -582,8 +639,19 @@ async def join_cb(cb: CallbackQuery, bot: Bot):
             await cb.message.answer("Konkurs yopilgan.")
             return
         await try_join(cb.message, bot, gid, uid)
+    elif parts[2] in ("ok", "no"):
+        ok, msg = gw.reply_winner(gid, uid, parts[2] == "ok")
+        await cb.answer(msg, show_alert=True)
+        if ok:
+            g = gw.get(gid)
+            notifier.enqueue(g["owner_id"], f"{'✅' if parts[2] == 'ok' else '❌'} «{escape(g['title'])}»: g'olib "
+                             f"{escape(gw.who(uid))} sovrinni {'tasdiqladi' if parts[2] == 'ok' else 'rad etdi'}.",
+                             "giveaway_winner_reply")
     elif parts[2] == "rep":
         res, n = gw.complain(gid, uid, "foydalanuvchi shikoyati")
+        if res == "missing":
+            await cb.answer("Konkurs topilmadi.", show_alert=True)
+            return
         await cb.answer("Shikoyatingiz adminga yuborildi." if res == "ok" else "Siz allaqachon shikoyat qilgansiz.", show_alert=True)
         if res == "ok" and n == gw.COMPLAINT_ALERT:
             g = gw.get(gid)
@@ -613,13 +681,17 @@ def manage_view(g):
     if ws:
         done = gw.delivered_ids(gid)
         text += "\n\n" + gw.result_text(g, ws) + f"\n\n📦 Topshirilgan: {sum(1 for w in ws if w['user_id'] in done)}/{len(ws)}"
+        replies = gw.winner_replies(gid)
+        text += (f"\n✅ Tasdiqlagan: {sum(replies.get(w['user_id']) == 'confirmed' for w in ws)}"
+                 f" · ❌ Rad etgan: {sum(replies.get(w['user_id']) == 'declined' for w in ws)}")
     rows = []
     if g["status"] in ("active", "suspended"):
         rows += [[ibtn("✏️ Tahrirlash", "primary", callback_data=f"nx:gwm:ed:{gid}")],
                  [ibtn("🏁 Hozir yakunlash", "success", callback_data=f"nx:gwm:fin:{gid}"),
                   ibtn("❌ Bekor qilish", "danger", callback_data=f"nx:gwm:can:{gid}")]]
     rows.append([ibtn("👥 Ishtirokchilar", callback_data=f"nx:gwm:pl:{gid}:0"),
-                 ibtn("🔗 Havola", callback_data=f"nx:gwm:lnk:{gid}")])
+                 ibtn("🔗 Havola", callback_data=f"nx:gwm:lnk:{gid}"),
+                 ibtn("🕓 Tarix", callback_data=f"nx:gwm:hist:{gid}")])
     if g["status"] == "finished":
         n_c = len(gw.complaints_of(gid))
         rows.append([ibtn("🔁 Qayta tanlash", callback_data=f"nx:gwm:rr:{gid}"),
@@ -684,7 +756,11 @@ async def manage_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
     if not g:
         await cb.answer("Bu konkursni boshqarishga ruxsatingiz yo'q.", show_alert=True)
         return
-    if act == "v":
+    if act == "hist":
+        lines = [f"{gw.fmt_local(x['created'])} · {escape(x['event'])}" for x in gw.history(arg)]
+        await edit("<b>🕓 Konkurs tarixi</b>\n\n" + ("\n".join(lines) or "Yo'q."),
+                   kb_of([[ibtn("⬅️ Orqaga", callback_data=f"nx:gwm:v:{arg}")]]))
+    elif act == "v":
         await state.clear()
         await edit(*manage_view(g))
     elif act == "lnk":
@@ -736,8 +812,7 @@ async def manage_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
         await cb.answer(msg, show_alert=True)
         if ok:
             g2 = gw.get(arg)
-            notifier.enqueue(new_uid, f"🏆 Tabriklaymiz! Siz «{escape(g2['title'])}» konkursida g'olib bo'ldingiz!\n"
-                             f"Sovrin: <b>{escape(g2['prize'])}</b>\nTashkilotchi: {escape(gw.who(g2['owner_id']))}", "giveaway_win")
+            notify_winner(g2, new_uid)
             try:
                 await bot.send_message(g2["post_chat_id"], gw.result_text(g2, gw.winners_of(arg)),
                                        reply_to_message_id=g2["post_message_id"])
@@ -806,7 +881,7 @@ async def pick_replacement(bot: Bot, gid: int):
     import sub
     chans = gw.channels(gid)
     for cand in gw.reroll_candidates(gid):
-        ok = True
+        ok = gw.eligible(gid, cand)
         for ch in chans:
             if await sub.is_member(bot, ch["chat_id"], cand) is False:
                 ok = False
@@ -876,15 +951,28 @@ async def mark_post(bot: Bot, g, note: str) -> None:
 
 async def finish(bot: Bot, gid: int, actor: int | None = None) -> bool:
     """Konkursni BIR MARTA yakunlaydi: obunani qayta tekshiradi, tasodifiy g'olib tanlaydi, natijani e'lon qiladi."""
-    import sub
     if not gw.begin_finish(gid, actor):
         return False
+    try:
+        return await _finish(bot, gid, actor)
+    except Exception:
+        # xato bo'lsa konkurs «yakunlanmoqda» holatida qotib qolmaydi: keyingi siklda qayta uriniladi
+        db.conn.execute("UPDATE giveaways SET status='active' WHERE id=? AND status='finishing'", (gid,))
+        db.conn.commit()
+        raise
+
+
+async def _finish(bot: Bot, gid: int, actor: int | None) -> bool:
+    import sub
     g = gw.get(gid)
     chans = gw.channels(gid)
     winners = []
     for uid in gw.draw_order(gid):
         if len(winners) >= g["winners_count"]:
             break
+        if not gw.eligible(gid, uid):
+            gw.event(gid, "disqualified", f"user={uid} shart bajarilmagan")
+            continue
         ok = True
         for ch in chans:
             if await sub.is_member(bot, ch["chat_id"], uid) is False:   # chiqib ketgan: g'olib bo'lolmaydi
@@ -908,8 +996,7 @@ async def finish(bot: Bot, gid: int, actor: int | None = None) -> bool:
     await refresh_post(bot, g, finished=True, joined=gw.participants_count(gid))
     notifier.enqueue(g["owner_id"], f"🏁 Konkursingiz «{escape(g['title'])}» yakunlandi.\n\n{text}", "giveaway_finished")
     for w in ws:
-        notifier.enqueue(w["user_id"], f"🏆 Tabriklaymiz! Siz «{escape(g['title'])}» konkursida g'olib bo'ldingiz!\n"
-                         f"Sovrin: <b>{escape(g['prize'])}</b>\nTashkilotchi: {escape(gw.who(g['owner_id']))}", "giveaway_win")
+        notify_winner(g, w["user_id"])
     return True
 
 

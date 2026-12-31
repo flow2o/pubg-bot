@@ -192,6 +192,11 @@ async def st_callback(cb: CallbackQuery, state: FSMContext):
     parts = cb.data.split(":")
     act = parts[1]
     toast = None
+    arg = parts[2] if len(parts) > 2 else ""
+    if (act == "shift" and not (arg.isascii() and arg.isdigit())) or (act == "pw" and arg not in ("seq", "fixed")) \
+            or (act in ("edit", "reset") and arg not in RESETS):
+        await cb.answer("Noto'g'ri tugma.")
+        return
 
     if act == "shift":
         n = int(parts[2])

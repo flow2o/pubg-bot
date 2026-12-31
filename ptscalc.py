@@ -8,6 +8,27 @@ Teng ochko bo'lsa: jami ochko > Top 1 soni (CD) > joy ochkosi (PP) > oxirgi o'yi
 PLACE_POINTS = (10, 6, 5, 4, 3, 2, 1, 1)
 KILL_POINT = 1
 MAX_SLOT = 25
+DEFAULT_TIE_BREAK = ("total", "wins", "placement", "last_match")
+_TIE_KEYS = {
+    "total": lambda r: -r["tt"],
+    "wins": lambda r: -r["cd"],
+    "placement": lambda r: -r["pp"],
+    "last_match": lambda r: r["last"],
+    "slot": lambda r: r["slot"],
+}
+TIE_NAMES = tuple(_TIE_KEYS)
+
+
+def tie_break(rules: dict | None = None) -> tuple[str, ...]:
+    """Reglamentdagi tie-break tartibi. Jami ochko har doim birinchi mezon."""
+    chosen = [k for k in ((rules or {}).get("tie_break") or DEFAULT_TIE_BREAK) if k in _TIE_KEYS]
+    return ("total",) + tuple(dict.fromkeys(k for k in chosen if k != "total"))
+
+
+def normalize_rules(rules: dict | None = None) -> dict:
+    """Amaldagi reglamentning to'liq ko'rinishi (auditga yozish va solishtirish uchun)."""
+    return {"place": list((rules or {}).get("place") or PLACE_POINTS), "kill": kill_point(rules),
+            "tie_break": list(tie_break(rules))}
 
 
 def place_points(place: int, rules: dict | None = None) -> int:
@@ -48,7 +69,9 @@ def standings(teams, results, adjusts, rules: dict | None = None):
     out = list(rows.values())
     for row in out:
         row["tt"] = row["pp"] + row["kp"] + row["bonus"]
-    out.sort(key=lambda r: (-r["tt"], -r["cd"], -r["pp"], r["last"], r["slot"]))
+    order = tie_break(rules)
+    # oxirida slot va id: teng holatda ham natija kirish tartibiga bog'liq bo'lmaydi
+    out.sort(key=lambda r: tuple(_TIE_KEYS[k](r) for k in order) + (r["slot"], r["id"]))
     for i, row in enumerate(out, 1):
         row["pos"] = i
     return out

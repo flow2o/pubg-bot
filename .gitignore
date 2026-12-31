@@ -11,3 +11,8 @@ backups/
 *.db-shm
 
 .envx
+*.db
+*.session
+.env.*
+!.env.example
+!tests/fixtures/*.db

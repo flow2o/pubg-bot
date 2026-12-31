@@ -144,13 +144,15 @@ async def _ask(jpeg: bytes) -> dict:
 
 
 def _to_page(data: dict, sha: str, w: int, h: int, seconds: float) -> R.Page:
+    if not isinstance(data, dict):
+        raise AIError("javob formati noto'g'ri")
     kind = data.get("kind")
     if kind not in ("roster", "result"):
         return R.Page(sha=sha, kind="unknown", seconds=seconds, width=w, height=h)
     blocks = []
-    for i, t in enumerate(data.get("teams") or []):
+    for i, t in enumerate(x for x in data.get("teams") or [] if isinstance(x, dict)):
         rows = []
-        for j, p in enumerate(t.get("players") or []):
+        for j, p in enumerate(x for x in t.get("players") or [] if isinstance(x, dict)):
             name = str(p.get("name") or "").strip()
             if not name:
                 continue
