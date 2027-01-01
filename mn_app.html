@@ -30,6 +30,17 @@ nav button{flex:1;border:0;background:none;color:var(--mut);border-radius:0;padd
 nav button[aria-current]{color:var(--g);text-shadow:0 0 12px #2bff9a}
 .msg{white-space:pre-wrap}.me{margin-left:40px;border-color:var(--b)}
 #err{color:var(--bad);position:sticky;top:8px;background:var(--bg)}
+.ring{width:112px;height:112px;border-radius:50%;flex:none;display:grid;place-items:center;background:conic-gradient(var(--g),var(--b) calc(var(--p)*1%),var(--hi) 0);box-shadow:0 0 28px #27c8ff40}
+.ring b{width:90px;height:90px;border-radius:50%;background:var(--card);display:grid;place-items:center;font-size:24px}
+.hero{background:linear-gradient(145deg,#0f1d22,#10161c 60%,#0e211a)}
+details summary{cursor:pointer;min-height:32px;list-style:none}summary::-webkit-details-marker{display:none}
+.task{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--hi);border-radius:0;padding:12px 0;font-weight:500}
+.task>span:last-child{min-width:0}
+.dot{width:28px;height:28px;border-radius:9px;border:2px solid #3a4a58;display:grid;place-items:center;flex:none;transition:.2s}
+.task[aria-pressed=true] .dot{background:linear-gradient(135deg,var(--g),var(--b));border:0;color:#04120d;box-shadow:0 0 14px #2bff9a90;transform:scale(1.08)}
+.task[aria-pressed=true] strong{color:var(--mut);text-decoration:line-through}
+.grid{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:8px}
+.grid span{aspect-ratio:1;border-radius:8px;display:grid;place-items:center;font-size:14px;background:var(--hi);color:var(--mut)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -44,8 +55,10 @@ const tg = window.Telegram?.WebApp;
 tg?.ready(); tg?.expand();
 const $ = id => document.getElementById(id);
 function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(Boolean)); return e; }
-const NAMES = {day:'Kunlik', week:'Haftalik', month:'Oylik', year:'Yillik', dream:'Orzular'};
-let data = null, tab = 'today', period = 'day', open = null, chat = [], busy = false;
+const NAMES = {week:'Haftalik', month:'Oylik', year:'Yillik', dream:'Orzular'};
+let data = null, tab = new URLSearchParams(location.search).get('tab') === 'review' ? 'review' : 'today', period = 'week', open = null, chat = [], busy = false, adding = false, opened = null, draft = {};
+const SECTIONS = {morning:'🌅 Morning', health:'🌿 Healthy life', sport:'💪 Sport', knowledge:'📚 Knowledge', growth:'🚀 Growth', evening:'🌙 Evening'};
+const TIPS = {sport:'Dush, chor, juma: uyda. Seshanba, shanba: ko\'chada. Boshqa kunlar dam.'};
 
 async function api(body) {
   const r = await fetch('/api/mn', {method:'POST', headers:{'Content-Type':'application/json','X-Init-Data':tg?.initData || ''}, body:JSON.stringify(body)});
@@ -56,7 +69,7 @@ async function api(body) {
 async function send(body) {
   if (busy) return false;
   busy = true; $('err').textContent = '';
-  try { data = await api(body); open = null; render(); tg?.HapticFeedback?.impactOccurred('light'); return true; }
+  try { data = await api(body); open = null; adding = false; render(); tg?.HapticFeedback?.impactOccurred('light'); return true; }
   catch (e) { $('err').textContent = e.message; return false; }
   finally { busy = false; }
 }
@@ -68,28 +81,50 @@ function goalCard(g) {
   const c = el('div', {className:'card'},
     el('div', {className:'row'}, el('strong', {textContent:g.title}), el('span', {textContent:g.percent + '%'})),
     bar(g.percent),
-    el('div', {className:'mut', textContent:`${NAMES[g.period]}: ${g.done} / ${g.target} ${g.unit}`}));
-  if (g.owed) {
-    const note = field('Jazoni qanday bajardingiz?', {maxLength:300});
-    const b = el('button', {textContent:'Jazoni bajardim'});
-    b.onclick = () => send({action:'paid', id:g.id, key:g.owed, note:note.value});
-    c.append(el('div', {className:'owed'}, el('div', {textContent:`Bajarilmadi (${g.owed}). Jazo: ${g.penalty}`}), note, b));
-  }
+    el('div', {className:'mut', textContent: g.period === 'dream' ? (g.done ? 'Amalga oshdi' : 'Orzu') : `${NAMES[g.period]}: ${g.done} / ${g.target} ${g.unit}`}));
   if (open === g.id) {
-    const n = field('Miqdor', {type:'number', min:1, value:Math.max(1, g.target - g.done)});
-    const note = field('Isbot: nima qildingiz?', {maxLength:300, rows:2}, 'textarea');
-    const ok = el('button', {className:'p', textContent:'Tasdiqlash'});
-    ok.onclick = () => send({action:'log', id:g.id, amount:n.value, note:note.value});
+    const n = field('Qancha qildingiz?', {type:'number', min:1, value:1});
+    const ok = el('button', {className:'p', textContent:"Qo'shish"});
+    ok.onclick = () => send({action:'log', id:g.id, amount:n.value});
     const del = el('button', {className:'ghost', textContent:"Maqsadni o'chirish"});
     del.onclick = () => { if (del.textContent.startsWith('Rostdan')) send({action:'delete', id:g.id}); else del.textContent = "Rostdan o'chirilsinmi?"; };
-    c.append(n, note, ok, del);
+    c.append(...(g.period === 'dream' && g.done ? [del] : [g.period === 'dream' ? '' : n, ok, del]));
+    if (g.period === 'dream') ok.textContent = 'Amalga oshdi';
+    if (g.period === 'dream') ok.onclick = () => send({action:'log', id:g.id, amount:1});
   } else {
-    const b = el('button', {textContent: g.percent >= 100 ? '✓ Bajarildi' : 'Isbot yuborish'});
+    const b = el('button', {textContent:'Belgilash'});
     b.style.marginTop = '8px';
     b.onclick = () => { open = g.id; render(); };
     c.append(b);
   }
   return c;
+}
+
+function section(key, name) {
+  const list = data.tasks.filter(t => t.section === key);
+  const done = list.filter(t => t.done).length, p = list.length ? Math.floor(done * 100 / list.length) : 0;
+  const d = el('details', {className:'card', open: opened === key},
+    el('summary', {}, el('div', {className:'row'}, el('strong', {textContent:name}), el('span', {className:'mut', textContent: list.length ? `${done} / ${list.length}` : 'Bugun dam'})), bar(p)));
+  d.ontoggle = () => { if (d.open) opened = key; else if (opened === key) opened = null; };
+  if (TIPS[key]) d.append(el('p', {className:'mut', textContent:TIPS[key]}));
+  for (const t of list) {
+    const b = el('button', {className:'task'}, el('span', {className:'dot', textContent:t.done ? '✓' : ''}),
+      el('span', {}, el('strong', {textContent:t.title}), el('div', {className:'mut', textContent:t.detail})));
+    b.setAttribute('aria-pressed', t.done);
+    b.onclick = () => { opened = key; send({action:'check', id:t.id, done:!t.done}); };
+    if (adding) {
+      const x = el('button', {className:'ghost', textContent:'✕'}); x.setAttribute('aria-label', "O'chirish: " + t.title);
+      x.onclick = () => { opened = key; send({action:'task_delete', id:t.id}); };
+      d.append(el('div', {className:'row'}, b, x));
+    } else d.append(b);
+  }
+  if (adding) {
+    const i = field('Yangi vazifa', {maxLength:120, required:true});
+    const f = el('form', {}, i, el('button', {textContent:"Qo'shish"}));
+    f.onsubmit = e => { e.preventDefault(); opened = key; send({action:'task_add', section:key, title:i.value}); };
+    d.append(f);
+  }
+  return d;
 }
 
 let clock = null;
@@ -105,32 +140,52 @@ function tick() {
 
 const views = {
   today() {
-    const left = el('div', {className:'big'}), pct = el('div', {className:'mut'}), b = bar(0);
+    const left = el('strong'), pct = el('div', {className:'mut'}), b = bar(0);
     clock = {left, pct, fill:b.firstChild};
-    const days = data.goals.filter(g => g.period === 'day');
-    const avg = days.length ? Math.floor(days.reduce((s, g) => s + g.percent, 0) / days.length) : 0;
-    const owed = data.goals.filter(g => g.owed && g.period !== 'day');
+    const ring = el('div', {className:'ring'}, el('b', {textContent:data.percent + '%'})); ring.style.setProperty('--p', data.percent);
+    const edit = el('button', {className:'ghost', textContent: adding ? 'Tayyor' : 'Vazifalarni tahrirlash'});
+    edit.onclick = () => { adding = !adding; render(); };
+    const done = data.tasks.filter(t => t.done).length;
     return [
-      el('div', {className:'mut', textContent:"Kechagidan yaxshiroq bo'l. Taslim bo'lma."}),
-      el('h1', {textContent:'Bugun'}),
-      el('div', {className:'card hero'}, el('div', {className:'mut', textContent:'2027-yil tugashiga'}), left, b, pct),
-      el('div', {className:'card'}, el('div', {className:'row'}, el('strong', {textContent:'Bugungi natija'}), el('span', {textContent:avg + '%'})), bar(avg)),
-      ...days.map(goalCard), ...owed.map(goalCard),
-      !days.length && el('p', {className:'mut', textContent:"Kunlik vazifa yo'q. «Maqsadlar» bo'limida qo'shing."})
+      el('div', {className:'mut', textContent:"Kechagidan yaxshiroq. Taslim bo'lma."}),
+      el('h1', {textContent:`${data.number}-kun / 30`}),
+      el('div', {className:'card hero row'}, ring, el('div', {}, el('div', {className:'big', textContent:'🔥 ' + data.streak}), el('div', {className:'mut', textContent:'ketma-ket kun (70%+)'}), el('div', {textContent:`${done} / ${data.tasks.length} bajarildi`}))),
+      el('div', {className:'card'}, el('div', {className:'mut', textContent:'2027-yil tugashiga'}), left, b, pct),
+      ...Object.entries(SECTIONS).map(([k, v]) => section(k, v)),
+      edit
     ];
   },
   goals() {
     const tabs = el('div', {className:'row'});
     tabs.style.cssText = 'flex-wrap:wrap;justify-content:flex-start;margin-bottom:12px';
     for (const k in NAMES) { const b = el('button', {textContent:NAMES[k], className:k === period ? 'p' : ''}); b.style.width = 'auto'; b.onclick = () => { period = k; open = null; render(); }; tabs.append(b); }
-    const title = field(period === 'dream' ? 'Orzu' : 'Maqsad nomi', {maxLength:120, required:true});
+    const dream = period === 'dream';
+    const title = field(dream ? 'Orzu' : 'Maqsad nomi', {maxLength:120, required:true});
     const target = field('Nishon (son)', {type:'number', min:1, value:1, required:true});
-    const unit = field('Birlik: daqiqa, bet, marta', {maxLength:20});
-    const pen = field('Jazo (foydali ish, ixtiyoriy)', {maxLength:120});
-    const f = el('form', {className:'card'}, title, target, unit, (period === 'day' || period === 'week' || period === 'month') && pen, el('button', {className:'p', textContent:"Qo'shish"}));
-    f.onsubmit = e => { e.preventDefault(); send({action:'add', period, title:title.value, target:target.value, unit:unit.value, penalty:pen.value}); };
-    const list = data.goals.filter(g => g.period === period);
-    return [el('h1', {textContent:'Maqsadlar'}), tabs, ...list.map(goalCard), el('h2', {textContent:'Yangi'}), f];
+    const unit = field('Birlik: marta, bet, soat', {maxLength:20});
+    const f = el('form', {className:'card'}, title, !dream && target, !dream && unit, el('button', {className:'p', textContent:"Qo'shish"}));
+    f.onsubmit = e => { e.preventDefault(); send({action:'add', period, title:title.value, target:dream ? 1 : target.value, unit:unit.value}); };
+    return [el('h1', {textContent:'Maqsadlar'}), tabs, ...data.goals.filter(g => g.period === period).map(goalCard), el('h2', {textContent:'Yangi'}), f];
+  },
+  review() {
+    const saved = data.notes.find(n => n.day === data.today) || {};
+    const q = {good:'Bugun nima yaxshi o\'tdi?', bad:'Nima xalaqit berdi?', plan:'Ertaga nimani yaxshiroq qilaman?'};
+    const inputs = Object.entries(q).map(([k, label]) => {
+      const i = field(label, {maxLength:500, rows:3, value:draft[k] ?? saved[k] ?? ''}, 'textarea');
+      i.oninput = () => draft[k] = i.value;
+      return [k, i, el('label', {textContent:label}, i)];
+    });
+    const btn = el('button', {className:'p', textContent:'Saqlash va tahlil qilish'});
+    const f = el('form', {className:'card'}, ...inputs.map(x => x[2]), btn);
+    f.onsubmit = async e => {
+      e.preventDefault(); btn.disabled = true; btn.textContent = 'Tahlil qilinyapti…';
+      if (await send({action:'reflect', ...Object.fromEntries(inputs.map(x => [x[0], x[1].value]))})) draft = {};
+      else { btn.disabled = false; btn.textContent = 'Saqlash va tahlil qilish'; }
+    };
+    return [el('h1', {textContent:'Kun tahlili'}),
+      el('p', {className:'mut', textContent:`Bugun ${data.percent}% bajarildi.`}), f,
+      saved.review && el('div', {className:'card hero msg', textContent:saved.review}),
+      saved.day && !saved.review && el('p', {className:'mut', textContent:'Javoblar saqlandi. AI tahlili hozircha yo\'q.'})];
   },
   coach() {
     const input = field('Xabar yozing', {maxLength:1000});
@@ -151,14 +206,19 @@ const views = {
       busy && el('p', {className:'mut', textContent:"O'ylayapti…"}), f];
   },
   stats() {
+    const cells = data.grid.map((p, i) => {
+      const c = el('span', {textContent:i + 1, title: p === null ? '' : p + '%'});
+      if (p !== null) { c.style.background = `rgba(43,255,154,${.12 + p * .0088})`; c.style.color = p > 55 ? '#04120d' : '#e8eef2'; }
+      return c;
+    });
     return [el('h1', {textContent:'Hisobot'}),
-      el('div', {className:'card'}, el('strong', {textContent:"Oxirgi 7 kun (kunlik vazifalar)"}), ...data.week.flatMap(d => [el('div', {className:'row mut'}, el('span', {textContent:d.day}), el('span', {textContent:d.percent + '%'})), bar(d.percent)])),
-      el('h2', {textContent:'Isbotlar'}),
-      ...data.proofs.map(p => el('div', {className:'card'}, el('div', {textContent:`${p.title}: ${p.amount}`}), el('div', {className:'mut', textContent:`${p.day} · ${p.note}`}))),
-      !data.proofs.length && el('p', {className:'mut', textContent:"Hali isbot yo'q."})];
+      el('div', {className:'card'}, el('strong', {textContent:'30 kunlik challenge'}), el('div', {className:'grid'}, ...cells)),
+      el('h2', {textContent:'Kun yozuvlari'}),
+      ...data.notes.map(n => el('div', {className:'card msg'}, el('strong', {textContent:n.day}), el('div', {textContent:[n.good && '✅ ' + n.good, n.bad && '⚠️ ' + n.bad, n.plan && '➡️ ' + n.plan].filter(Boolean).join('\n')}))),
+      !data.notes.length && el('p', {className:'mut', textContent:"Hali yozuv yo'q."})];
   }
 };
-const TABS = {today:'Bugun', goals:'Maqsadlar', coach:'Murabbiy', stats:'Hisobot'};
+const TABS = {today:'Bugun', goals:'Maqsadlar', review:'Tahlil', stats:'Hisobot', coach:'Murabbiy'};
 function render() {
   if (!data) return;
   clock = null;

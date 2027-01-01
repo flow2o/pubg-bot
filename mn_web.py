@@ -14,6 +14,7 @@ from common import TZ, is_admin
 
 PAGE = Path(__file__).with_name("mn_app.html")
 _hits: dict[int, list[float]] = {}
+_reviewed: dict[int, float] = {}
 
 
 def _fail(text: str, status: int) -> web.Response:
@@ -39,6 +40,8 @@ async def _api(request: web.Request) -> web.Response:
         today = datetime.now(TZ).date()
         if body.get("action") == "chat":
             return await _chat(uid, today, body)
+        if body.get("action") == "reflect":
+            return await _reflect(uid, today, body)
         with db.conn.lock:
             if body.get("action") != "state":
                 mn_core.act(db.conn, uid, today, body)
@@ -71,6 +74,26 @@ async def _chat(uid: int, today, body: dict) -> web.Response:
         logging.warning("murabbiy AI: %s", e)
         return _fail("AI javob bermadi. Admin panelda AI kalitini tekshiring.", 502)
     return web.json_response({"reply": reply})
+
+
+async def _reflect(uid: int, today, body: dict) -> web.Response:
+    with db.conn.lock:
+        mn_core.act(db.conn, uid, today, body)   # javoblar AI ishlamasa ham saqlanadi
+        st = mn_core.state(db.conn, uid, today)
+    now = time.time()
+    if now - _reviewed.get(uid, 0) >= 60:
+        _reviewed[uid] = now
+        ask = ("Bugungi kunimni tahlil qil: nima yaxshi bo'ldi, nima qolib ketdi va ertaga uchun "
+               "bitta aniq maslahat ber. 80 so'zdan oshmasin.")
+        try:
+            text = await ai.ask_ai([{"role": "user", "content": ask}],
+                                   system=mn_core.coach_prompt(st, today), max_tokens=500)
+            with db.conn.lock:
+                mn_core.save_review(db.conn, uid, today, text)
+                st = mn_core.state(db.conn, uid, today)
+        except ai.AIError as e:
+            logging.warning("kun tahlili AI: %s", e)
+    return web.json_response(st)
 
 
 def register(app: web.Application) -> None:

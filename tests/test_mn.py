@@ -28,19 +28,26 @@ def test_init_data():
     assert mn_core.check_init_data("", TOKEN) is None
 
 
-def test_progress_penalty_and_isolation():
+def test_challenge_and_isolation():
     conn = sqlite3.connect(":memory:")
-    d1, d2 = date(2027, 1, 1), date(2027, 1, 2)
-    mn_core.act(conn, 1, d1, {"action": "add", "title": "Kitob", "period": "day", "target": 15, "penalty": "mashq"})
-    assert mn_core.state(conn, 1, d1)["goals"][0]["owed"] is None   # yaratilgan kuni jazo yo'q
-    mn_core.act(conn, 1, d1, {"action": "log", "id": 1, "amount": 5, "note": "5 daqiqa"})
-    assert mn_core.state(conn, 1, d1)["goals"][0]["percent"] == 33
-    g = mn_core.state(conn, 1, d2)["goals"][0]
-    assert (g["done"], g["owed"]) == (0, "2027-01-01")
-    mn_core.act(conn, 1, d2, {"action": "paid", "id": 1, "key": g["owed"], "note": "qildim"})
-    assert mn_core.state(conn, 1, d2)["goals"][0]["owed"] is None
-    assert mn_core.state(conn, 2, d2)["goals"] == []
+    d1, d2 = date(2027, 1, 1), date(2027, 1, 2)   # juma, shanba
+    st = mn_core.state(conn, 1, d1)
+    assert (st["number"], st["percent"], len(st["grid"])) == (1, 0, 30)
+    assert "Turnik" not in [t["title"] for t in st["tasks"]]
+    assert "Turnik" in [t["title"] for t in mn_core.state(conn, 1, d2)["tasks"]]
+    for task in st["tasks"]:
+        mn_core.act(conn, 1, d1, {"action": "check", "id": task["id"], "done": True})
+    st2 = mn_core.state(conn, 1, d2)
+    assert (st2["number"], st2["streak"], st2["grid"][0]) == (2, 1, 100)
+    tid = st["tasks"][0]["id"]
+    mn_core.act(conn, 1, d2, {"action": "task_delete", "id": tid})
+    assert mn_core.state(conn, 1, d2)["grid"][0] == 100       # tarix o'zgarmaydi
+    mn_core.state(conn, 2, d1)
     with pytest.raises(ValueError):
-        mn_core.act(conn, 2, d2, {"action": "delete", "id": 1})
-    with pytest.raises(ValueError):
-        mn_core.act(conn, 1, d2, {"action": "log", "id": 1, "amount": 5, "note": " "})
+        mn_core.act(conn, 2, d1, {"action": "check", "id": tid, "done": True})
+    assert mn_core.due_reminder(conn, 1, d2)
+    mn_core.mark_reminded(conn, 1, d2)
+    assert not mn_core.due_reminder(conn, 1, d2)
+    assert mn_core.state(conn, 1, d2)["notes"] == []
+    mn_core.act(conn, 1, d2, {"action": "reflect", "good": "sport"})
+    assert mn_core.state(conn, 1, d2)["notes"][0]["good"] == "sport"
