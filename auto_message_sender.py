@@ -1,4 +1,4 @@
-"""AVTO XABAR: ulangan akkaunt nomidan inline rejim orqali ketma-ket yuborish.
+"""AVTO XABAR: ulangan akkaunt nomidan ketma-ket yuborish yoki kanal postini uzatish.
 
 - Bitta akkauntdan bir vaqtda faqat bitta yuborish jarayoni ishlaydi (qulf).
 - Har bir yuborishdan OLDIN bazaga 'sending' yozuvi ochiladi: bir siklda bir guruhga ikki marta
@@ -16,7 +16,6 @@ from pathlib import Path
 
 import auto_message as am
 import auto_message_db as adb
-import auto_message_inline as inline
 import db
 import userbot
 from auto_message_db import DONE, PAUSED, RUNNING
@@ -153,26 +152,76 @@ def media_file(media_type: str, uid: str) -> Path:
     return MEDIA_DIR / f"{safe}{ext}"
 
 
+async def ensure_media(bot, job) -> Path | None:
+    """Rasm/video mahalliy keshda bo'lmasa (Render qayta ishga tushsa), bot orqali qayta yuklab oladi."""
+    if job["media_type"] not in ("photo", "video"):
+        return None
+    path = media_file(job["media_type"], job["media_uid"] or job["media_file_id"][:40])
+    if path.exists() and path.stat().st_size > 0:
+        return path
+    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    await bot.download(job["media_file_id"], destination=path)
+    return path
+
+
+_TL_NAMES = {"bold": "Bold", "italic": "Italic", "underline": "Underline", "strikethrough": "Strike",
+             "spoiler": "Spoiler", "code": "Code", "pre": "Pre", "text_link": "TextUrl",
+             "custom_emoji": "CustomEmoji", "blockquote": "Blockquote", "expandable_blockquote": "Blockquote"}
+
+
+def _tl_entities(raw: list[dict]) -> list:
+    """Saqlangan formatlashni Telethon entitylariga o'tkazadi."""
+    out = []
+    for e in raw:
+        kind = e.get("type")
+        if kind not in _TL_NAMES:
+            continue                       # havola, @mention, #hashtag ni Telegram o'zi taniydi
+        kw = {"offset": e["offset"], "length": e["length"]}
+        if kind == "text_link":
+            kw["url"] = e.get("url") or ""
+        elif kind == "pre":
+            kw["language"] = e.get("language") or ""
+        elif kind == "custom_emoji":
+            kw["document_id"] = int(e.get("emoji") or 0)
+        elif kind == "expandable_blockquote":
+            kw["collapsed"] = True
+        out.append(getattr(tl, "MessageEntity" + _TL_NAMES[kind])(**kw))
+    return out
+
+
 def _perm_text(e: Exception) -> str:
     return PERM_TEXT.get(type(e).__name__, type(e).__name__)
 
 
-async def _send_one(client, chat, job):
-    """Ulangan akkaunt nomidan, inline rejim orqali yuboradi ("via @bot")."""
+async def _deliver(client, target, job, path):
+    if job["fwd_msg"]:                                   # kanal posti: "uzatilgan" bo'lib boradi
+        src = job["fwd_from"]
+        sent = await client.forward_messages(target, job["fwd_msg"], int(src) if src.lstrip("-").isdigit() else src)
+        if not sent:
+            raise LookupError("post topilmadi")
+        return sent
+    ents = _tl_entities(am.entities_from_json(job["entities"]))
+    if path:
+        return await client.send_file(target, str(path), caption=job["text"], formatting_entities=ents,
+                                      supports_streaming=True)
+    return await client.send_message(target, job["text"], formatting_entities=ents, link_preview=False)
+
+
+async def _send_one(client, chat, job, path):
     try:
-        sent = await inline.send(client, chat["chat_id"], job)
+        sent = await _deliver(client, chat["chat_id"], job, path)
         return None, getattr(sent, "id", None), "ok"
     except Exception as e:
         name = type(e).__name__
         if name == "FloodWaitError":
             seconds = int(getattr(e, "seconds", 60))
             return f"Telegram cheklovi: {seconds} soniya kutish", seconds, "flood"
-        if name == "BotInlineDisabledError":
-            return "botda inline rejim o'chiq: BotFather > /setinline", None, "halt"
+        if name == "ChatForwardsRestrictedError":
+            return "kanalda uzatish taqiqlangan", None, "halt"
+        if name in ("LookupError", "MessageIdInvalidError"):
+            return "kanaldagi post topilmadi (o'chirilgan bo'lishi mumkin)", None, "halt"
         if AUTH_ERRORS and isinstance(e, AUTH_ERRORS):
             return "akkaunt sessiyasi bekor qilingan, akkauntni qayta ulang", None, "auth"
-        if name == "ChatSendInlineForbiddenError":
-            return "guruhda inline xabar yuborish taqiqlangan", None, "perm"
         if PERM_ERRORS and isinstance(e, PERM_ERRORS):
             return _perm_text(e), None, "perm"
         logging.exception("avto xabar: yuborishda xato")
@@ -292,6 +341,12 @@ async def _cycle(bot, job_id: int) -> None:
             else:                                      # tarmoq xatosi: keyinroq qayta urinamiz
                 adb.update_job(job_id, next_run_ts=adb.now() + 120)
             return
+        try:
+            path = None if job["fwd_msg"] else await ensure_media(bot, job)
+        except Exception:
+            logging.exception("avto xabar: media yuklanmadi")
+            await _auto_pause(bot, job, "rasm/video faylni yuklab bo'lmadi, xabarni qayta yuboring")
+            return
 
         # pending bo'sh emasligi tekshirilgan; qayta o'qilgan ro'yxatdan birinchisi
         done = adb.done_in_cycle(job_id, cycle)
@@ -302,7 +357,7 @@ async def _cycle(bot, job_id: int) -> None:
         log_id = adb.reserve_send(job_id, cycle, chat["chat_id"], chat["title"])
         if log_id is None:
             continue
-        err, extra, kind = await _send_one(client, chat, job)
+        err, extra, kind = await _send_one(client, chat, job, path)
 
         if kind in ("auth", "halt"):
             adb.drop_log(log_id)
@@ -384,7 +439,12 @@ async def send_test(bot, job_id: int, chat_id: int) -> tuple[bool, str]:
     client = await userbot.get_client(job["owner_id"])
     if client is None:
         return False, "akkaunt ulanmagan: Sozlamalardan ulang"
-    err, extra, kind = await _send_one(client, chat, job)
+    try:
+        path = None if job["fwd_msg"] else await ensure_media(bot, job)
+    except Exception:
+        logging.exception("avto xabar: media faylni yuklab bo'lmadi")
+        return False, "rasm/video faylni yuklab bo'lmadi"
+    err, extra, kind = await _send_one(client, chat, job, path)
     if kind == "ok":
         adb.log_test(job_id, chat_id, chat["title"], True, msg_id=extra)
         return True, ""

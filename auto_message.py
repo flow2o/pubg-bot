@@ -172,6 +172,13 @@ def add_button_links(text: str, entities: list[dict], markup) -> tuple[str, list
 
 def capture_content(message) -> tuple[dict | None, str]:
     """Adminning xabaridan mazmunni oladi. (mazmun, xato matni)."""
+    origin = getattr(message, "forward_origin", None)
+    if origin is not None and getattr(origin, "type", "") == "channel":
+        # kanal posti nusxalanmaydi, o'zi uzatiladi: har qanday turdagi post bo'lishi mumkin
+        chat = origin.chat
+        text = message.text or message.caption or ""
+        return {"text": text, "entities": "[]", "media_type": "forward", "media_file_id": "", "media_uid": "",
+                "fwd_from": chat.username or str(chat.id), "fwd_msg": origin.message_id, "links": 0}, ""
     media_type, file_id, uid, size = "", "", "", 0
     if message.photo:
         ph = message.photo[-1]
@@ -244,7 +251,9 @@ def job_card(job) -> str:
     chats = adb.job_chats(job["id"])
     on = sum(1 for c in chats if c["enabled"])
     st = adb.job_stats(job["id"])
-    if job["media_type"]:
+    if job["media_type"] == "forward":
+        msg = "✅ ↪️ kanal posti uzatiladi"
+    elif job["media_type"]:
         kind = {"photo": "🖼 rasm", "video": "🎬 video"}.get(job["media_type"], job["media_type"])
         msg = f"✅ {kind} + izoh" if job["text"].strip() else f"✅ {kind}"
     elif job["text"].strip():
@@ -328,7 +337,8 @@ def delete_job(actor: int, job_id: int) -> None:
 def set_content(actor: int, job_id: int, content: dict) -> None:
     adb.update_job(job_id, text=content["text"], entities=content["entities"],
                    media_type=content["media_type"], media_file_id=content["media_file_id"],
-                   media_uid=content["media_uid"])
+                   media_uid=content["media_uid"], fwd_from=content.get("fwd_from", ""),
+                   fwd_msg=content.get("fwd_msg", 0))
     adb.audit(actor, "message", job_id, (content["text"] or content["media_type"])[:60])
 
 

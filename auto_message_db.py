@@ -52,6 +52,8 @@ _JOB_COLS = (
     ("next_run_ts", "INTEGER NOT NULL DEFAULT 0"),
     ("last_run_ts", "INTEGER NOT NULL DEFAULT 0"),
     ("created_ts", "INTEGER NOT NULL DEFAULT 0"),
+    ("fwd_from", "TEXT NOT NULL DEFAULT ''"),       # uzatiladigan kanal (@nom yoki -100...)
+    ("fwd_msg", "INTEGER NOT NULL DEFAULT 0"),
     ("updated_ts", "INTEGER NOT NULL DEFAULT 0"),
 )
 
@@ -136,6 +138,10 @@ def init() -> None:
     ccols = {r[1] for r in conn.execute("PRAGMA table_info(auto_message_chats)")}
     if "kind" not in ccols:      # eski bazalar: guruh/kanal turi (bo'sh = guruh)
         conn.execute("ALTER TABLE auto_message_chats ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
+    tcols = {r[1] for r in conn.execute("PRAGMA table_info(auto_message_templates)")}
+    for col, ddl in (("fwd_from", "TEXT NOT NULL DEFAULT ''"), ("fwd_msg", "INTEGER NOT NULL DEFAULT 0")):
+        if col not in tcols:
+            conn.execute(f"ALTER TABLE auto_message_templates ADD COLUMN {col} {ddl}")
     for col, ddl in _JOB_COLS:
         if col not in cols:
             conn.execute(f"ALTER TABLE auto_message_jobs ADD COLUMN {col} {ddl}")
@@ -484,11 +490,11 @@ def per_job_since(ts: int):
 # ---------- shablonlar ----------
 
 def add_template(name: str, text: str, entities: str, media_type: str, file_id: str, uid: str,
-                 by: int) -> int:
+                 by: int, fwd_from: str = "", fwd_msg: int = 0) -> int:
     cur = conn.execute(
         "INSERT INTO auto_message_templates(name,text,entities,media_type,media_file_id,media_uid,"
-        "created_by,created_ts) VALUES(?,?,?,?,?,?,?,?)",
-        (name, text, entities, media_type, file_id, uid, by, now()))
+        "created_by,created_ts,fwd_from,fwd_msg) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (name, text, entities, media_type, file_id, uid, by, now(), fwd_from, fwd_msg))
     conn.commit()
     return cur.lastrowid
 

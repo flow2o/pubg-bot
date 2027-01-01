@@ -126,7 +126,11 @@ def _ents(job) -> list[MessageEntity]:
 async def send_preview(bot: Bot, chat_id: int, job) -> None:
     ents = _ents(job) or None
     text = job["text"] or None
-    if job["media_type"] == "photo":
+    if job["media_type"] == "forward":
+        src = job["fwd_from"]
+        path = "c/" + src[4:] if src.startswith("-100") else src
+        await bot.send_message(chat_id, f"↪️ Uzatiladigan post: https://t.me/{path}/{job['fwd_msg']}", parse_mode=None)
+    elif job["media_type"] == "photo":
         await bot.send_photo(chat_id, job["media_file_id"], caption=text, caption_entities=ents, parse_mode=None)
     elif job["media_type"] == "video":
         await bot.send_video(chat_id, job["media_file_id"], caption=text, caption_entities=ents, parse_mode=None)
@@ -137,7 +141,7 @@ async def send_preview(bot: Bot, chat_id: int, job) -> None:
 
 def _no_account(expired: bool = False):
     head = "<b>Sessiya eskirgan</b>" if expired else "<b>Akkaunt ulanmagan</b>"
-    return (head + "\n\nXabarlar akkauntingiz orqali, bot inline rejimida («via @bot») yuboriladi.",
+    return (head + "\n\nXabarlar ulangan akkauntingiz nomidan yuboriladi.",
             KB([[B("🔑 Akkaunt ulash", "ub:connect", "danger")]], back="am:menu"))
 
 
@@ -678,7 +682,7 @@ async def on_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
             await show(cb, *v_templates())
         else:
             tmp = {"text": t["text"], "entities": t["entities"], "media_type": t["media_type"],
-                   "media_file_id": t["media_file_id"]}
+                   "media_file_id": t["media_file_id"], "fwd_from": t["fwd_from"], "fwd_msg": t["fwd_msg"]}
             await send_preview(bot, uid, tmp)
             await cb.message.answer(f"📑 <b>{escape(t['name'])}</b>",
                                     reply_markup=KB([[B("🗑 O'chirish", f"am:tdel:{t['id']}", "danger")]], back="am:tpls"))
@@ -740,9 +744,8 @@ async def on_cb(cb: CallbackQuery, state: FSMContext, bot: Bot):
 CONTENT_PROMPT = (
     "<b>📝 Xabarni yuboring</b>\n\n"
     "Matn, rasm (izoh bilan) yoki video (izoh bilan) yuboring. Formatlash (qalin, havola, emoji, "
-    "spoyler) saqlanadi. Kanaldagi postni forward qilsangiz ham bo'ladi.\n\n"
-    "ℹ️ Akkaunt orqali yuborilgan xabarda tugma bo'lmaydi: forward qilingan postdagi URL tugmalar "
-    "matn tagiga havola bo'lib qo'shiladi.\n"
+    "spoyler) saqlanadi.\n\n↪️ Kanaldagi postni forward qilsangiz, guruhlarga ham o'sha kanaldan uzatilgan bo'lib boradi.\n\n"
+    "ℹ️ O'zingiz yozgan xabarda tugma bo'lmaydi. Akkauntingiz kanalni ko'ra olishi kerak.\n"
     "Rasm/video izohi 1024 belgigacha, fayl 20 MB gacha."
 )
 SET_PROMPTS = {
@@ -789,7 +792,8 @@ async def job_action(cb: CallbackQuery, state: FSMContext, bot: Bot, uid: int, a
             toast = "Shablon topilmadi"
         else:
             am.set_content(uid, jid, {"text": t["text"], "entities": t["entities"], "media_type": t["media_type"],
-                                      "media_file_id": t["media_file_id"], "media_uid": t["media_uid"]})
+                                      "media_file_id": t["media_file_id"], "media_uid": t["media_uid"],
+                                      "fwd_from": t["fwd_from"], "fwd_msg": t["fwd_msg"]})
             toast = "Shablon qo'llandi"
         toast = await hub(toast)
     elif act == "tsave":
@@ -1070,7 +1074,7 @@ async def schedule_action(cb, state, uid, act, a, job):
 
 def _save_template(uid: int, job, name: str) -> None:
     adb.add_template(name[:60], job["text"], job["entities"], job["media_type"], job["media_file_id"],
-                     job["media_uid"], uid)
+                     job["media_uid"], uid, job["fwd_from"], job["fwd_msg"])
     adb.audit(uid, "template", job["id"], name[:40])
 
 
@@ -1112,7 +1116,7 @@ async def got_name(message: Message, state: FSMContext):
     await message.answer(CONTENT_PROMPT, reply_markup=KB([[B("Shablondan", f"am:tpl:{jid}")]], back=f"am:job:{jid}"))
 
 
-@router.message(S.content, F.photo | F.video | F.text & ~F.text.startswith("/"))
+@router.message(S.content, F.forward_origin | F.photo | F.video | F.text & ~F.text.startswith("/"))
 async def got_content(message: Message, state: FSMContext, bot: Bot):
     uid = message.from_user.id
     data, job = await _own_job(message, state)
@@ -1125,7 +1129,7 @@ async def got_content(message: Message, state: FSMContext, bot: Bot):
         await message.answer("❌ " + err)
         return
     try:                                                  # rasm/video keshi: Telethon bot file_id ni ishlata olmaydi
-        if content["media_type"]:
+        if content["media_type"] in ("photo", "video"):
             tmp = dict(job)
             tmp.update(media_type=content["media_type"], media_file_id=content["media_file_id"],
                        media_uid=content["media_uid"])
