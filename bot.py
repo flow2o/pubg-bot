@@ -31,6 +31,7 @@ import admin_ui    # noqa: F401  (yangi admin panel: handlerlar adm_common.route
 import admin_ui2   # noqa: F401
 import adminx
 import auto_message_db
+import auto_message_inline
 import auto_message_scheduler
 import auto_message_ui
 import botcfg
@@ -701,6 +702,7 @@ async def main():
     dp.include_router(mn_bot.router)     # /maqsad: Mini App (faqat adminlar)
     dp.include_router(sub.router)
     dp.include_router(reg_ui.router)       # telefon raqami (Contact)
+    dp.include_router(auto_message_inline.router)   # inline post ("via @bot")
     dp.include_router(auto_message_ui.router)       # AVTO XABAR (faqat ruxsatli adminlar)
     dp.include_router(auto_message_ui.deny_router)
     dp.include_router(tgsvc_ui.router)     # Telegram xizmatlari (Premium sotuvi, Stars to'lovi)

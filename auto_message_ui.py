@@ -137,7 +137,7 @@ async def send_preview(bot: Bot, chat_id: int, job) -> None:
 
 def _no_account(expired: bool = False):
     head = "<b>Sessiya eskirgan</b>" if expired else "<b>Akkaunt ulanmagan</b>"
-    return (head + "\n\nAkkaunt faqat guruh/kanallar roʻyxatini olish uchun kerak. Xabarlar endi bot nomidan yuboriladi.",
+    return (head + "\n\nXabarlar akkauntingiz orqali, bot inline rejimida («via @bot») yuboriladi.",
             KB([[B("🔑 Akkaunt ulash", "ub:connect", "danger")]], back="am:menu"))
 
 

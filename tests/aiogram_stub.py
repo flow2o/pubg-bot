@@ -89,7 +89,7 @@ def install():
     types_ns = {n: _Obj for n in ("CallbackQuery", "InlineKeyboardMarkup", "InlineKeyboardButton", "KeyboardButton",
                                   "Message", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "CopyTextButton",
                                   "BufferedInputFile", "InputMediaPhoto", "InputMediaDocument", "BotCommand", "FSInputFile", "User", "Chat",
-                                  "BotCommandScopeChat", "BotCommandScopeDefault", "BotCommandScopeAllChatAdministrators", "ChatMemberUpdated", "InlineQuery", "InlineQueryResultArticle",
+                                  "BotCommandScopeChat", "BotCommandScopeDefault", "BotCommandScopeAllChatAdministrators", "ChatMemberUpdated", "InlineQuery", "InlineQueryResultArticle", "InlineQueryResultCachedPhoto", "InlineQueryResultCachedVideo",
                                   "InputTextMessageContent", "ReplyKeyboardMarkup", "WebAppInfo", "Update", "LinkPreviewOptions", "MessageEntity")}
     mod("aiogram", BaseMiddleware=object, F=MagicMock(), Router=Router, Bot=_Obj, Dispatcher=_Obj)
     mod("aiogram.types", **types_ns)

@@ -11,6 +11,7 @@ import aiogram_stub
 aiogram_stub.install()
 import auto_message as am  # noqa: E402
 import auto_message_db as adb  # noqa: E402
+import auto_message_inline as inline  # noqa: E402
 import auto_message_scheduler as sched  # noqa: E402
 import auto_message_sender as sender  # noqa: E402
 import auto_message_ui as ui  # noqa: E402
@@ -41,11 +42,13 @@ class FakeClient:
             self.on_send(len(self.sent))
         return NS(id=1000 + len(self.sent))
 
-    async def send_message(self, target, text, **kw):
-        return await self._do(target, ("msg", text, kw))
+    async def inline_query(self, bot_username, query):
+        job = inline._pending[query]
 
-    async def send_file(self, target, path, **kw):
-        return await self._do(target, ("file", path, kw))
+        async def click(target):
+            return await self._do(target, ("inline", job["text"], job["media_type"]))
+
+        return [NS(click=click)]
 
 
 class FakeBot:
@@ -309,15 +312,13 @@ def test_daily_limit(env):
     adb.set_setting("daily_limit", "0")
 
 
-def test_media_cache_redownload(env, tmp_path):
+def test_media_job_sent_inline(env):
     client, bot = env
     jid = make_job(1)
     adb.update_job(jid, media_type="photo", media_file_id="FID", media_uid="UQ1")
-    sender.media_file("photo", "UQ1").unlink(missing_ok=True)
     am.start_job(OWNER, jid)
     run(sender.run_cycle(bot, jid))
-    kind, path, kw = client.sent[0][1]
-    assert kind == "file" and path.endswith("UQ1.jpg") and kw["caption"] == "E'lon"
+    assert client.sent[0][1] == ("inline", "E'lon", "photo") and not inline._pending
 
 
 def test_test_send_does_not_touch_schedule(env):
